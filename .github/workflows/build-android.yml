@@ -32,7 +32,15 @@ jobs:
         working-directory: android
         env:
           BUILD_NUMBER: ${{ github.run_number }}
-        run: gradle --no-daemon assembleRelease
+        run: |
+          set +e
+          gradle --no-daemon assembleRelease 2>&1 | tee build.log
+          code=${PIPESTATUS[0]}
+          if [ "$code" != "0" ]; then
+            msg=$(grep -E "^e: |What went wrong|Could not (resolve|find)|error:|Execution failed|> " build.log | head -30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            echo "::error title=Gradle failed::$msg"
+          fi
+          exit $code
       - name: Name the file
         run: cp android/app/build/outputs/apk/release/app-release.apk Trickster-Android.apk
       - name: Publish to the Android release
