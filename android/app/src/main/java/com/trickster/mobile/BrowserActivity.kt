@@ -16,6 +16,8 @@ import org.mozilla.geckoview.GeckoRuntimeSettings
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.Autocomplete
+import androidx.appcompat.app.AlertDialog
 import org.mozilla.geckoview.WebExtension
 import org.json.JSONArray
 import org.json.JSONObject
@@ -39,6 +41,8 @@ class BrowserActivity : AppCompatActivity() {
     private var cookies: JSONArray? = null
     private var loaded = false
     private var startUrl = ""
+    private lateinit var fillBar: LinearLayout
+    private var pendingFill: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? = null
     private var proxyUser = ""
     private var proxyPass = ""
 
@@ -54,6 +58,7 @@ class BrowserActivity : AppCompatActivity() {
         val builder = GeckoRuntimeSettings.Builder()
             .arguments(arrayOf("-profile", dir.absolutePath))
             .remoteDebuggingEnabled(false)
+            .loginAutofillEnabled(true)
         if (lang.isNotBlank()) builder.locales(arrayOf(lang))
 
         // the profile's proxy, handed to the engine through its start-up settings file
@@ -71,6 +76,13 @@ class BrowserActivity : AppCompatActivity() {
             builder.configFilePath(cfg.absolutePath)
         }
         runtime = GeckoRuntime.create(this, builder.build())
+        val store = PasswordStore(this, pid)
+        runtime!!.autocompleteStorageDelegate = object : Autocomplete.StorageDelegate {
+            override fun onLoginFetch(domain: String): GeckoResult<Array<Autocomplete.LoginEntry>>? =
+                GeckoResult.fromValue(store.forDomain(domain))
+            override fun onLoginFetch(): GeckoResult<Array<Autocomplete.LoginEntry>>? = GeckoResult.fromValue(store.all())
+            override fun onLoginSave(login: Autocomplete.LoginEntry) { store.save(login) }
+        }
 
         val settings = GeckoSessionSettings.Builder().apply {
             // No user-agent override: this engine is Firefox, and claiming to be Chrome on a Mac makes
@@ -93,6 +105,31 @@ class BrowserActivity : AppCompatActivity() {
         }
         // proxy sign-in
         session.promptDelegate = object : GeckoSession.PromptDelegate {
+            override fun onLoginSave(s: GeckoSession, request: GeckoSession.PromptDelegate.AutocompleteRequest<Autocomplete.LoginSaveOption>): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
+                val opt = request.options.firstOrNull() ?: return GeckoResult.fromValue(request.dismiss())
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                AlertDialog.Builder(this@BrowserActivity).setTitle("Save password?")
+                    .setMessage("${opt.value.username}\non ${opt.value.origin}\n\nSaved only on this phone, in this profile.")
+                    .setPositiveButton("Save") { _, _ -> res.complete(request.confirm(opt)) }
+                    .setNegativeButton("Not now") { _, _ -> res.complete(request.dismiss()) }
+                    .setOnCancelListener { res.complete(request.dismiss()) }.show()
+                return res
+            }
+            override fun onLoginSelect(s: GeckoSession, request: GeckoSession.PromptDelegate.AutocompleteRequest<Autocomplete.LoginSelectOption>): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
+                if (request.options.isEmpty()) return GeckoResult.fromValue(request.dismiss())
+                pendingFill?.complete(null)
+                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                pendingFill = res
+                fillBar.removeAllViews()
+                fillBar.addView(Ui.text(this@BrowserActivity, "Tap to fill:", 12f, Ui.MUTED).apply { setPadding(8, 12, 12, 0) })
+                for (o in request.options) {
+                    fillBar.addView(Ui.button(this@BrowserActivity, o.value.username.ifBlank { "(no username)" }, true) {
+                        fillBar.visibility = View.GONE; pendingFill = null; res.complete(request.confirm(o))
+                    }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = 8 })
+                }
+                fillBar.visibility = View.VISIBLE
+                return res
+            }
             override fun onAuthPrompt(s: GeckoSession, prompt: GeckoSession.PromptDelegate.AuthPrompt): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
                 return if (proxyUser.isNotEmpty()) GeckoResult.fromValue(prompt.confirm(proxyUser, proxyPass))
                 else GeckoResult.fromValue(prompt.dismiss())
@@ -114,7 +151,8 @@ class BrowserActivity : AppCompatActivity() {
         val title = Ui.text(this, pid, 15f, Ui.TEXT, true).apply { setPadding(24, 30, 24, 0) }
         statusLine = Ui.text(this, "Loading your saved logins from the cloud...", 12f, Ui.MUTED).apply { setPadding(24, 0, 24, 4) }
         bar.setPadding(8, 8, 8, 8)
-        root.addView(title); root.addView(statusLine); root.addView(bar); root.addView(progress, LinearLayout.LayoutParams(-1, Ui.dp(this, 3)))
+        fillBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE; setPadding(8, 4, 8, 4) }
+        root.addView(title); root.addView(statusLine); root.addView(fillBar); root.addView(bar); root.addView(progress, LinearLayout.LayoutParams(-1, Ui.dp(this, 3)))
         root.addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
 
