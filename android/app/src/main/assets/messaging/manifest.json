@@ -1,0 +1,8 @@
+{
+  "manifest_version": 2,
+  "name": "Trickster logins",
+  "version": "1.0",
+  "browser_specific_settings": { "gecko": { "id": "logins@trickster.app" } },
+  "background": { "scripts": ["background.js"] },
+  "permissions": ["nativeMessaging", "geckoViewAddons", "cookies", "<all_urls>"]
+}

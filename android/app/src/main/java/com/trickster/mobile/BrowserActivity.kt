@@ -16,6 +16,10 @@ import org.mozilla.geckoview.GeckoRuntimeSettings
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.WebExtension
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.concurrent.thread
 import java.io.File
 
 /**
@@ -30,6 +34,11 @@ class BrowserActivity : AppCompatActivity() {
     private lateinit var address: EditText
     private var runtime: GeckoRuntime? = null
     private var canBack = false
+    private lateinit var statusLine: android.widget.TextView
+    private var port: WebExtension.Port? = null
+    private var cookies: JSONArray? = null
+    private var loaded = false
+    private var startUrl = ""
     private var proxyUser = ""
     private var proxyPass = ""
 
@@ -101,11 +110,73 @@ class BrowserActivity : AppCompatActivity() {
         bar.addView(Ui.button(this, "Close", false) { finish() }, LinearLayout.LayoutParams(-2, -2))
         view = GeckoView(this)
         view.setSession(session)
-        root.addView(bar); root.addView(progress, LinearLayout.LayoutParams(-1, Ui.dp(this, 3)))
+        val title = Ui.text(this, pid, 15f, Ui.TEXT, true).apply { setPadding(24, 30, 24, 0) }
+        statusLine = Ui.text(this, "Loading your saved logins from the cloud...", 12f, Ui.MUTED).apply { setPadding(24, 0, 24, 4) }
+        bar.setPadding(8, 8, 8, 8)
+        root.addView(title); root.addView(statusLine); root.addView(bar); root.addView(progress, LinearLayout.LayoutParams(-1, Ui.dp(this, 3)))
         root.addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
 
-        session.loadUri(prof.startUrl.ifBlank { "https://www.google.com/" })
+        startUrl = prof.startUrl.ifBlank { "https://www.google.com/" }
+
+        // 1) get the logins saved by the Windows app   2) start the little helper inside the browser
+        // 3) hand them over   4) open the page (or open it anyway after 10 seconds)
+        thread {
+            try { cookies = Cloud.cookies(pid) } catch (e: Exception) { cookies = JSONArray() }
+            runOnUiThread { trySend() }
+        }
+        runtime!!.webExtensionController.ensureBuiltIn("resource://android/assets/messaging/", "logins@trickster.app")
+            .accept({ ext ->
+                ext?.setMessageDelegate(object : WebExtension.MessageDelegate {
+                    override fun onConnect(p: WebExtension.Port) {
+                        port = p
+                        p.setDelegate(object : WebExtension.PortDelegate {
+                            override fun onPortMessage(message: Any, p2: WebExtension.Port) {
+                                val m = message as? JSONObject ?: return
+                                if (m.optString("type") == "done") runOnUiThread {
+                                    statusLine.text = "Loaded ${m.optInt("ok")} of ${m.optInt("total")} saved logins from your PC."
+                                    openStart()
+                                } else runOnUiThread { trySend() }
+                            }
+                            override fun onDisconnect(p2: WebExtension.Port) { port = null }
+                        })
+                        runOnUiThread { trySend() }
+                    }
+                }, "trickster")
+            }, { runOnUiThread { statusLine.text = "Couldn't start the login helper."; openStart() } })
+        Handler(Looper.getMainLooper()).postDelayed({ if (!loaded) { statusLine.text = "Opened without the saved logins (took too long)."; openStart() } }, 10000)
+    }
+
+    private fun trySend() {
+        val c = cookies ?: return
+        val p = port ?: return
+        if (loaded) return
+        if (c.length() == 0) { statusLine.text = "No saved logins from your PC for this profile yet."; openStart(); return }
+        val list = JSONArray()
+        for (i in 0 until c.length()) {
+            val o = c.getJSONObject(i)
+            val domain = o.optString("domain", "")
+            if (domain.isBlank()) continue
+            val path = o.optString("path", "/")
+            val secure = o.optBoolean("secure", false) || o.optString("name").startsWith("__Secure-") || o.optString("name").startsWith("__Host-")
+            val j = JSONObject().put("url", (if (secure) "https://" else "http://") + domain.trimStart('.') + path)
+                .put("name", o.optString("name")).put("value", o.optString("value", ""))
+                .put("path", path).put("secure", secure).put("httpOnly", o.optBoolean("httpOnly", false))
+            if (domain.startsWith(".")) j.put("domain", domain)
+            when (o.optString("sameSite", "")) { "Lax" -> j.put("sameSite", "lax"); "Strict" -> j.put("sameSite", "strict"); "None" -> j.put("sameSite", "no_restriction") }
+            val exp = o.optDouble("expires", -1.0)
+            if (exp > 0) j.put("expirationDate", exp)
+            list.put(j)
+        }
+        statusLine.text = "Putting ${list.length()} saved logins into this profile..."
+        p.postMessage(JSONObject().put("type", "cookies").put("cookies", list))
+        cookies = null
+    }
+
+    private fun openStart() {
+        if (loaded) return
+        loaded = true
+        session.loadUri(startUrl)
     }
 
     private fun go(t: String) {
