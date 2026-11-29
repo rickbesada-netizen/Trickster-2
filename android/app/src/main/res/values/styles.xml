@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Trickster" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">#2DD4BF</item>
+        <item name="colorOnPrimary">#06201C</item>
+        <item name="android:statusBarColor">#0F1517</item>
+        <item name="android:windowBackground">#0F1517</item>
+    </style>
+</resources>

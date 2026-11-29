@@ -1,0 +1,142 @@
+package com.trickster.mobile
+
+import android.content.Context
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+class CloudError(message: String, val code: Int = 0) : Exception(message)
+
+/** Talks to the same Supabase project as the Windows app (profiles, saved logins, job queue). */
+object Cloud {
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS).readTimeout(40, TimeUnit.SECONDS).build()
+    private val json = "application/json".toMediaType()
+    private const val BUCKET = "profile-sessions"
+
+    private lateinit var ctx: Context
+    private val prefs get() = ctx.getSharedPreferences("trickster", Context.MODE_PRIVATE)
+
+    fun init(context: Context) { ctx = context.applicationContext }
+
+    var email: String?
+        get() = prefs.getString("email", null)
+        private set(v) { prefs.edit().putString("email", v).apply() }
+    private var access: String?
+        get() = prefs.getString("access", null)
+        set(v) { prefs.edit().putString("access", v).apply() }
+    private var refresh: String?
+        get() = prefs.getString("refresh", null)
+        set(v) { prefs.edit().putString("refresh", v).apply() }
+    var orgId: String?
+        get() = prefs.getString("org", null)
+        private set(v) { prefs.edit().putString("org", v).apply() }
+
+    val signedIn get() = refresh != null && orgId != null
+
+    private fun call(req: Request.Builder, auth: Boolean = true, retry: Boolean = true): String {
+        req.header("apikey", BuildConfig.SUPABASE_KEY)
+        if (auth) req.header("Authorization", "Bearer " + (access ?: BuildConfig.SUPABASE_KEY))
+        try {
+            http.newCall(req.build()).execute().use { r ->
+                val body = r.body?.string() ?: ""
+                if (r.code == 401 && auth && retry && refresh != null) {
+                    refreshSession()
+                    return call(req, auth, false)
+                }
+                if (!r.isSuccessful) {
+                    val msg = try {
+                        JSONObject(body).let { it.optString("msg", it.optString("message", it.optString("error_description", body))) }
+                    } catch (e: Exception) { body }
+                    throw CloudError(msg.ifBlank { "Error ${r.code}" }, r.code)
+                }
+                return body
+            }
+        } catch (e: java.io.IOException) {
+            throw CloudError("No internet connection (${e.message})", -1)
+        }
+    }
+
+    private fun saveTokens(o: JSONObject) {
+        access = o.getString("access_token")
+        refresh = o.getString("refresh_token")
+    }
+
+    private fun refreshSession() {
+        val body = JSONObject().put("refresh_token", refresh).toString().toRequestBody(json)
+        val txt = call(Request.Builder().url("${BuildConfig.SUPABASE_URL}/auth/v1/token?grant_type=refresh_token").post(body), auth = false)
+        saveTokens(JSONObject(txt))
+    }
+
+    fun signIn(mail: String, password: String) {
+        val body = JSONObject().put("email", mail).put("password", password).toString().toRequestBody(json)
+        val txt = call(Request.Builder().url("${BuildConfig.SUPABASE_URL}/auth/v1/token?grant_type=password").post(body), auth = false)
+        saveTokens(JSONObject(txt))
+        email = mail
+        val m = JSONArray(call(Request.Builder().url("${BuildConfig.SUPABASE_URL}/rest/v1/memberships?select=org_id,role&limit=1").get()))
+        if (m.length() == 0) throw CloudError("This account has no Trickster organisation yet. Sign in on the Windows app once first.")
+        orgId = m.getJSONObject(0).getString("org_id")
+    }
+
+    fun signOut() { prefs.edit().clear().apply() }
+
+    // ---- profiles ----
+    class Profile(val id: String, val config: JSONObject, val proxy: JSONObject) {
+        val group get() = config.optString("group", "")
+        val startUrl get() = config.optString("start_url", "")
+        val userAgent get() = config.optString("user_agent", "")
+        val hasProxy get() = proxy.optString("server", "").let { it.isNotBlank() && !it.contains("your-proxy-host") }
+    }
+
+    fun profiles(): List<Profile> {
+        val txt = call(Request.Builder().url(
+            "${BuildConfig.SUPABASE_URL}/rest/v1/browser_profiles?select=profile_id,config,proxy&org_id=eq.$orgId&order=profile_id.asc").get())
+        prefs.edit().putString("profiles_cache", txt).apply()
+        return parse(txt)
+    }
+
+    fun cachedProfiles(): List<Profile> = parse(prefs.getString("profiles_cache", "[]") ?: "[]")
+
+    private fun parse(txt: String): List<Profile> {
+        val a = JSONArray(txt)
+        return (0 until a.length()).map {
+            val o = a.getJSONObject(it)
+            Profile(o.getString("profile_id"), o.optJSONObject("config") ?: JSONObject(), o.optJSONObject("proxy") ?: JSONObject())
+        }
+    }
+
+    /** The logins (cookies) the Windows app saved for this profile, or an empty array. */
+    fun cookies(profileId: String): JSONArray {
+        return try {
+            val txt = call(Request.Builder().url("${BuildConfig.SUPABASE_URL}/storage/v1/object/authenticated/$BUCKET/$orgId/$profileId.state.json").get())
+            JSONObject(txt).optJSONArray("cookies") ?: JSONArray()
+        } catch (e: CloudError) {
+            if (e.code == -1) throw e
+            JSONArray()
+        }
+    }
+
+    // ---- jobs (the Windows/cloud worker runs these) ----
+    class Job(val id: String, val profileId: String, val status: String, val runAt: String, val pages: JSONArray)
+
+    fun queueJob(profileId: String, url: String, seconds: Int, scroll: Boolean) {
+        val page = JSONObject().put("url", url).put("seconds", seconds).put("scroll", scroll)
+        val row = JSONObject().put("org_id", orgId).put("profile_id", profileId).put("pages", JSONArray().put(page))
+        call(Request.Builder().url("${BuildConfig.SUPABASE_URL}/rest/v1/jobs")
+            .header("Prefer", "return=minimal").post(row.toString().toRequestBody(json)))
+    }
+
+    fun jobs(): List<Job> {
+        val txt = call(Request.Builder().url(
+            "${BuildConfig.SUPABASE_URL}/rest/v1/jobs?select=id,profile_id,status,run_at,pages&org_id=eq.$orgId&order=created_at.desc&limit=30").get())
+        val a = JSONArray(txt)
+        return (0 until a.length()).map {
+            val o = a.getJSONObject(it)
+            Job(o.getString("id"), o.getString("profile_id"), o.getString("status"), o.optString("run_at"), o.optJSONArray("pages") ?: JSONArray())
+        }
+    }
+}
