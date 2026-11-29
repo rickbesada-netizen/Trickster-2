@@ -10,7 +10,6 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import androidx.appcompat.app.AppCompatActivity
-import org.mozilla.geckoview.GeckoPreferenceController
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
@@ -47,19 +46,22 @@ class BrowserActivity : AppCompatActivity() {
             .arguments(arrayOf("-profile", dir.absolutePath))
             .remoteDebuggingEnabled(false)
         if (lang.isNotBlank()) builder.locales(arrayOf(lang))
-        runtime = GeckoRuntime.create(this, builder.build())
 
-        // the profile's proxy
+        // the profile's proxy, handed to the engine through its start-up settings file
         if (prof.hasProxy) {
             val server = prof.proxy.optString("server", "").removePrefix("http://").removePrefix("https://")
             val host = server.substringBeforeLast(":"); val port = server.substringAfterLast(":").toIntOrNull() ?: 8080
             proxyUser = prof.proxy.optString("username", ""); proxyPass = prof.proxy.optString("password", "")
-            for (kind in listOf("http", "ssl")) {
-                GeckoPreferenceController.setGeckoPref("network.proxy.$kind", host, GeckoPreferenceController.PREF_BRANCH_USER)
-                GeckoPreferenceController.setGeckoPref("network.proxy.${kind}_port", port, GeckoPreferenceController.PREF_BRANCH_USER)
-            }
-            GeckoPreferenceController.setGeckoPref("network.proxy.type", 1, GeckoPreferenceController.PREF_BRANCH_USER)
+            val cfg = File(dir, "geckoview-config.yaml")
+            cfg.writeText(
+                "prefs:\n" +
+                "  network.proxy.type: 1\n" +
+                "  network.proxy.http: \"$host\"\n  network.proxy.http_port: $port\n" +
+                "  network.proxy.ssl: \"$host\"\n  network.proxy.ssl_port: $port\n" +
+                "  network.proxy.share_proxy_settings: true\n")
+            builder.configFilePath(cfg.absolutePath)
         }
+        runtime = GeckoRuntime.create(this, builder.build())
 
         val settings = GeckoSessionSettings.Builder().apply {
             if (prof.userAgent.isNotBlank()) userAgentOverride(prof.userAgent)
