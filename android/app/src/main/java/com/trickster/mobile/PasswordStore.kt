@@ -75,4 +75,13 @@ class PasswordStore(ctx: Context, profileId: String) {
             .put("user", l.username).put("pass", l.password))
         write(a)
     }
+
+    fun delete(origin: String, user: String) {
+        val a = read(); val out = JSONArray()
+        for (i in 0 until a.length()) {
+            val o = a.getJSONObject(i)
+            if (!(o.getString("origin") == origin && o.optString("user") == user)) out.put(o)
+        }
+        write(out)
+    }
 }

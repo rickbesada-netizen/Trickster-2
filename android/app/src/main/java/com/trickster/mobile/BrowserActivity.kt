@@ -44,7 +44,10 @@ class BrowserActivity : AppCompatActivity() {
     private lateinit var marker: File
     private var startUrl = ""
     private lateinit var fillBar: LinearLayout
-    private var pendingFill: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? = null
+    private lateinit var store: PasswordStore
+    private var pagePort: WebExtension.Port? = null
+    private var pageOrigin = ""
+    private var lastPrompt = ""
     private var proxyUser = ""
     private var proxyPass = ""
 
@@ -61,7 +64,6 @@ class BrowserActivity : AppCompatActivity() {
         val builder = GeckoRuntimeSettings.Builder()
             .arguments(arrayOf("-profile", dir.absolutePath))
             .remoteDebuggingEnabled(false)
-            .loginAutofillEnabled(true)
         if (lang.isNotBlank()) builder.locales(arrayOf(lang))
 
         // the profile's proxy, handed to the engine through its start-up settings file
@@ -79,13 +81,7 @@ class BrowserActivity : AppCompatActivity() {
             builder.configFilePath(cfg.absolutePath)
         }
         runtime = GeckoRuntime.create(this, builder.build())
-        val store = PasswordStore(this, pid)
-        runtime!!.autocompleteStorageDelegate = object : Autocomplete.StorageDelegate {
-            override fun onLoginFetch(domain: String): GeckoResult<Array<Autocomplete.LoginEntry>>? =
-                GeckoResult.fromValue(store.forDomain(domain))
-            override fun onLoginFetch(): GeckoResult<Array<Autocomplete.LoginEntry>>? = GeckoResult.fromValue(store.all())
-            override fun onLoginSave(login: Autocomplete.LoginEntry) { store.save(login) }
-        }
+        store = PasswordStore(this, pid)
 
         val settings = GeckoSessionSettings.Builder().apply {
             // No user-agent override: this engine is Firefox, and claiming to be Chrome on a Mac makes
@@ -108,31 +104,6 @@ class BrowserActivity : AppCompatActivity() {
         }
         // proxy sign-in
         session.promptDelegate = object : GeckoSession.PromptDelegate {
-            override fun onLoginSave(s: GeckoSession, request: GeckoSession.PromptDelegate.AutocompleteRequest<Autocomplete.LoginSaveOption>): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
-                val opt = request.options.firstOrNull() ?: return GeckoResult.fromValue(request.dismiss())
-                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
-                AlertDialog.Builder(this@BrowserActivity).setTitle("Save password?")
-                    .setMessage("${opt.value.username}\non ${opt.value.origin}\n\nSaved only on this phone, in this profile.")
-                    .setPositiveButton("Save") { _, _ -> res.complete(request.confirm(opt)) }
-                    .setNegativeButton("Not now") { _, _ -> res.complete(request.dismiss()) }
-                    .setOnCancelListener { res.complete(request.dismiss()) }.show()
-                return res
-            }
-            override fun onLoginSelect(s: GeckoSession, request: GeckoSession.PromptDelegate.AutocompleteRequest<Autocomplete.LoginSelectOption>): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
-                if (request.options.isEmpty()) return GeckoResult.fromValue(request.dismiss())
-                pendingFill?.complete(null)
-                val res = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
-                pendingFill = res
-                fillBar.removeAllViews()
-                fillBar.addView(Ui.text(this@BrowserActivity, "Tap to fill:", 12f, Ui.MUTED).apply { setPadding(8, 12, 12, 0) })
-                for (o in request.options) {
-                    fillBar.addView(Ui.button(this@BrowserActivity, o.value.username.ifBlank { "(no username)" }, true) {
-                        fillBar.visibility = View.GONE; pendingFill = null; res.complete(request.confirm(o))
-                    }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = 8 })
-                }
-                fillBar.visibility = View.VISIBLE
-                return res
-            }
             override fun onAuthPrompt(s: GeckoSession, prompt: GeckoSession.PromptDelegate.AuthPrompt): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
                 return if (proxyUser.isNotEmpty()) GeckoResult.fromValue(prompt.confirm(proxyUser, proxyPass))
                 else GeckoResult.fromValue(prompt.dismiss())
@@ -152,10 +123,13 @@ class BrowserActivity : AppCompatActivity() {
         view = GeckoView(this)
         view.setSession(session)
         val title = Ui.text(this, pid, 15f, Ui.TEXT, true).apply { setPadding(24, 30, 24, 0) }
+        val titleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        titleRow.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+        titleRow.addView(Ui.button(this, "Passwords", false) { passwordsDialog() }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 24; rightMargin = 8 })
         statusLine = Ui.text(this, "Loading your saved logins from the cloud...", 12f, Ui.MUTED).apply { setPadding(24, 0, 24, 4) }
         bar.setPadding(8, 8, 8, 8)
         fillBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE; setPadding(8, 4, 8, 4) }
-        root.addView(title); root.addView(statusLine); root.addView(fillBar); root.addView(bar); root.addView(progress, LinearLayout.LayoutParams(-1, Ui.dp(this, 3)))
+        root.addView(titleRow); root.addView(statusLine); root.addView(fillBar); root.addView(bar); root.addView(progress, LinearLayout.LayoutParams(-1, Ui.dp(this, 3)))
         root.addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
 
@@ -177,6 +151,18 @@ class BrowserActivity : AppCompatActivity() {
         }
         runtime!!.webExtensionController.ensureBuiltIn("resource://android/assets/messaging/", "logins@trickster.app")
             .accept({ ext ->
+                ext?.let { e -> session.webExtensionController.setMessageDelegate(e, object : WebExtension.MessageDelegate {
+                    override fun onConnect(p: WebExtension.Port) {
+                        pagePort = p
+                        p.setDelegate(object : WebExtension.PortDelegate {
+                            override fun onPortMessage(message: Any, p2: WebExtension.Port) {
+                                val m = message as? JSONObject ?: return
+                                runOnUiThread { onPageMessage(m) }
+                            }
+                            override fun onDisconnect(p2: WebExtension.Port) { if (pagePort === p2) pagePort = null }
+                        })
+                    }
+                }, "trickster-page") }
                 ext?.setMessageDelegate(object : WebExtension.MessageDelegate {
                     override fun onConnect(p: WebExtension.Port) {
                         port = p
@@ -222,6 +208,86 @@ class BrowserActivity : AppCompatActivity() {
         statusLine.text = "Putting ${list.length()} saved logins into this profile..."
         p.postMessage(JSONObject().put("type", "cookies").put("cookies", list))
         cookies = null
+    }
+
+    private fun hostOf(origin: String) = try { java.net.URI(origin).host ?: origin } catch (e: Exception) { origin }
+
+    private fun onPageMessage(m: JSONObject) {
+        val origin = m.optString("origin")
+        when (m.optString("type")) {
+            "hello" -> { pageOrigin = origin; fillBar.visibility = View.GONE }
+            "focus" -> { pageOrigin = origin; showFillBar() }
+            "capture" -> offerSave(origin, m.optString("user"), m.optString("pass"))
+        }
+    }
+
+    private fun showFillBar() {
+        val logins = store.forDomain(hostOf(pageOrigin))
+        fillBar.removeAllViews()
+        if (logins.isEmpty()) { fillBar.visibility = View.GONE; return }
+        fillBar.addView(Ui.text(this, "Tap to fill:", 12f, Ui.MUTED).apply { setPadding(8, 12, 12, 0) })
+        for (l in logins) {
+            fillBar.addView(Ui.button(this, l.username.ifBlank { "(no email)" }, true) { fill(l) },
+                LinearLayout.LayoutParams(-2, -2).apply { rightMargin = 8 })
+        }
+        fillBar.visibility = View.VISIBLE
+    }
+
+    private fun fill(l: Autocomplete.LoginEntry) {
+        pagePort?.postMessage(JSONObject().put("type", "fill").put("user", l.username).put("pass", l.password))
+    }
+
+    private fun offerSave(origin: String, user: String, pass: String) {
+        if (pass.isEmpty() || origin.isEmpty()) return
+        val key = "$origin|$user|$pass"
+        if (key == lastPrompt) return
+        lastPrompt = key
+        val have = store.forDomain(hostOf(origin)).firstOrNull { it.username == user }
+        if (have != null && have.password == pass) return
+        AlertDialog.Builder(this).setTitle(if (have != null) "Update saved password?" else "Save password?")
+            .setMessage("${user.ifBlank { "(no email found)" }}\non ${hostOf(origin)}\n\nSaved only on this phone, in this profile.")
+            .setPositiveButton(if (have != null) "Update" else "Save") { _, _ ->
+                store.save(Autocomplete.LoginEntry.Builder().origin(origin).username(user).password(pass).build())
+                android.widget.Toast.makeText(this, "Saved", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Not now", null).show()
+    }
+
+    private fun passwordsDialog() {
+        val origin = if (pageOrigin.isNotBlank()) pageOrigin else "https://" + address.text.toString().substringAfter("://").substringBefore("/")
+        val host = hostOf(origin)
+        val saved = store.forDomain(host)
+        val items = ArrayList<String>()
+        for (l in saved) items.add("Fill: " + l.username)
+        items.add("Add a password for $host")
+        if (saved.isNotEmpty()) items.add("Delete a saved password for $host")
+        AlertDialog.Builder(this).setTitle("Passwords on this phone").setItems(items.toTypedArray()) { _, i ->
+            when {
+                i < saved.size -> fill(saved[i])
+                i == saved.size -> addDialog(origin, host)
+                else -> deleteDialog(saved)
+            }
+        }.show()
+    }
+
+    private fun addDialog(origin: String, host: String) {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 24, 48, 0) }
+        val u = EditText(this).apply { hint = "Email or username" }
+        val p = EditText(this).apply { hint = "Password"; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD }
+        box.addView(u); box.addView(p)
+        AlertDialog.Builder(this).setTitle("Add a password for $host").setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                if (u.text.isNotBlank() && p.text.isNotEmpty()) {
+                    store.save(Autocomplete.LoginEntry.Builder().origin(origin).username(u.text.toString().trim()).password(p.text.toString()).build())
+                    android.widget.Toast.makeText(this, "Saved", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun deleteDialog(saved: Array<Autocomplete.LoginEntry>) {
+        AlertDialog.Builder(this).setTitle("Delete which one?")
+            .setItems(saved.map { it.username }.toTypedArray()) { _, i -> store.delete(saved[i].origin, saved[i].username) }
+            .setNegativeButton("Cancel", null).show()
     }
 
     private fun reloadFromPc(pid: String) {
