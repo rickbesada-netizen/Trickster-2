@@ -19,6 +19,7 @@ android {
         targetSdk = 34
         versionCode = buildNumber
         versionName = "1.0.$buildNumber"
+        ndk { abiFilters += listOf("arm64-v8a") }   // 64-bit phones only (keeps the app smaller)
         buildConfigField("String", "SUPABASE_URL", "\"${cloud["supabase_url"]}\"")
         buildConfigField("String", "SUPABASE_KEY", "\"${cloud["supabase_anon_key"]}\"")
     }
@@ -52,6 +53,6 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
-    implementation("androidx.webkit:webkit:1.13.0")
+    implementation("org.mozilla.geckoview:geckoview-omni:+")   // Firefox's real browser engine
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }
