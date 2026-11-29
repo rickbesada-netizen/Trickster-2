@@ -73,7 +73,8 @@ class BrowserActivity : AppCompatActivity() {
         runtime = GeckoRuntime.create(this, builder.build())
 
         val settings = GeckoSessionSettings.Builder().apply {
-            if (prof.userAgent.isNotBlank()) userAgentOverride(prof.userAgent)
+            // No user-agent override: this engine is Firefox, and claiming to be Chrome on a Mac makes
+            // Google's sign-in refuse it ("browser may not be secure"). It identifies as what it is.
             usePrivateMode(false)
         }.build()
         session = GeckoSession(settings)
