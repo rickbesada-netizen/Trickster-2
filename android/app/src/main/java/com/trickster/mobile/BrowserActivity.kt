@@ -40,6 +40,8 @@ class BrowserActivity : AppCompatActivity() {
     private var port: WebExtension.Port? = null
     private var cookies: JSONArray? = null
     private var loaded = false
+    private var forcing = false
+    private lateinit var marker: File
     private var startUrl = ""
     private lateinit var fillBar: LinearLayout
     private var pendingFill: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? = null
@@ -53,6 +55,7 @@ class BrowserActivity : AppCompatActivity() {
         val prof = Cloud.cachedProfiles().firstOrNull { it.id == pid } ?: run { finish(); return }
 
         val dir = File(filesDir, "gecko/" + pid.replace(Regex("[^A-Za-z0-9_]"), "_")).apply { mkdirs() }
+        marker = File(dir, ".pc_logins_imported")
         val lang = prof.config.optString("locale", "")
 
         val builder = GeckoRuntimeSettings.Builder()
@@ -160,9 +163,17 @@ class BrowserActivity : AppCompatActivity() {
 
         // 1) get the logins saved by the Windows app   2) start the little helper inside the browser
         // 3) hand them over   4) open the page (or open it anyway after 10 seconds)
-        thread {
-            try { cookies = Cloud.cookies(pid) } catch (e: Exception) { cookies = JSONArray() }
-            runOnUiThread { trySend() }
+        if (marker.exists()) {
+            // Already brought over once. From now on this phone profile keeps its OWN logins:
+            // putting the (older) PC copies back every time would overwrite the newer ones.
+            statusLine.text = "Using this phone's own saved logins. Tap here to reload the logins from your PC."
+            statusLine.setOnClickListener { reloadFromPc(pid) }
+            openStart()
+        } else {
+            thread {
+                try { cookies = Cloud.cookies(pid) } catch (e: Exception) { cookies = JSONArray() }
+                runOnUiThread { trySend() }
+            }
         }
         runtime!!.webExtensionController.ensureBuiltIn("resource://android/assets/messaging/", "logins@trickster.app")
             .accept({ ext ->
@@ -173,8 +184,9 @@ class BrowserActivity : AppCompatActivity() {
                             override fun onPortMessage(message: Any, p2: WebExtension.Port) {
                                 val m = message as? JSONObject ?: return
                                 if (m.optString("type") == "done") runOnUiThread {
-                                    statusLine.text = "Loaded ${m.optInt("ok")} of ${m.optInt("total")} saved logins from your PC."
-                                    openStart()
+                                    statusLine.text = "Loaded ${m.optInt("ok")} of ${m.optInt("total")} saved logins from your PC. After this, the phone keeps its own logins."
+                                    try { marker.writeText("ok") } catch (e: Exception) { }
+                                    if (forcing) { forcing = false; session.reload() } else openStart()
                                 } else runOnUiThread { trySend() }
                             }
                             override fun onDisconnect(p2: WebExtension.Port) { port = null }
@@ -189,7 +201,7 @@ class BrowserActivity : AppCompatActivity() {
     private fun trySend() {
         val c = cookies ?: return
         val p = port ?: return
-        if (loaded) return
+        if (loaded && !forcing) return
         if (c.length() == 0) { statusLine.text = "No saved logins from your PC for this profile yet."; openStart(); return }
         val list = JSONArray()
         for (i in 0 until c.length()) {
@@ -210,6 +222,15 @@ class BrowserActivity : AppCompatActivity() {
         statusLine.text = "Putting ${list.length()} saved logins into this profile..."
         p.postMessage(JSONObject().put("type", "cookies").put("cookies", list))
         cookies = null
+    }
+
+    private fun reloadFromPc(pid: String) {
+        statusLine.text = "Loading your saved logins from the cloud..."
+        forcing = true
+        thread {
+            try { cookies = Cloud.cookies(pid) } catch (e: Exception) { cookies = JSONArray() }
+            runOnUiThread { trySend() }
+        }
     }
 
     private fun openStart() {
@@ -234,6 +255,6 @@ class BrowserActivity : AppCompatActivity() {
         try { session.close() } catch (e: Exception) { }
         try { runtime?.shutdown() } catch (e: Exception) { }
         // let it save logins, then end this browser process so the next profile starts fresh
-        Handler(Looper.getMainLooper()).postDelayed({ android.os.Process.killProcess(android.os.Process.myPid()) }, 1500)
+        Handler(Looper.getMainLooper()).postDelayed({ android.os.Process.killProcess(android.os.Process.myPid()) }, 4000)
     }
 }
