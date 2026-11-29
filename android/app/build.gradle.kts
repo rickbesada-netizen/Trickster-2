@@ -53,6 +53,6 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
-    implementation("org.mozilla.geckoview:geckoview-omni:+")   // Firefox's real browser engine
+    implementation("org.mozilla.geckoview:geckoview-omni:[129.0,133.0)")   // Firefox's real browser engine
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }
