@@ -520,6 +520,37 @@ def _close_stray_tabs(context, keep_page):
         pass
 
 
+# The StrictBlocker (AppBlocker) companion extension, by every id it may load
+# under here: the published Chrome Web Store id, and the bundled unpacked id
+# derived from its manifest "key". While this extension is confirmed live in a
+# Trickster profile, we tell StrictBlocker's local server so it treats Trickster
+# as a protected browser (held to the same "extension or be closed" rule as
+# Chrome) instead of either ignoring it or closing it.
+APPBLOCKER_EXT_IDS = {
+    "ikmgldgfiabicemfehgekepejmgdblkj",   # published Chrome Web Store id
+    "bghhcnjlkiacnebfdfkpmihgnlohglci",   # bundled unpacked id (manifest key)
+}
+_STRICTBLOCKER_BEAT_URL = "http://127.0.0.1:47113/heartbeat?b=trickster"
+_last_strictblocker_beat = 0.0
+
+
+def _beat_strictblocker():
+    """Best-effort ping to StrictBlocker's local server that its extension is
+    live inside Trickster right now. Throttled; silent if StrictBlocker isn't
+    running (nothing is listening on 47113, so there's nothing to enforce)."""
+    global _last_strictblocker_beat
+    now = time.time()
+    if now - _last_strictblocker_beat < 20:
+        return
+    _last_strictblocker_beat = now
+    try:
+        import urllib.request
+        req = urllib.request.Request(_STRICTBLOCKER_BEAT_URL, method="POST", data=b"")
+        urllib.request.urlopen(req, timeout=1).read()
+    except Exception:
+        pass
+
+
 def run_extension_monitor_loop(context, page, known_ids: list[str] = None, stop_event=None, commands=None) -> bool:
     """Runs the extension-tampering check as a polling loop on the CALLING
     thread — deliberately NOT its own background thread. An earlier
@@ -635,6 +666,13 @@ def run_extension_monitor_loop(context, page, known_ids: list[str] = None, stop_
                 misses[ext_id] += 1
                 if misses[ext_id] >= miss_threshold:
                     still_missing.add(ext_id)
+
+        # If the StrictBlocker companion extension is live in this profile right
+        # now, let StrictBlocker know so it keeps Trickster open; if it's gone,
+        # we simply stop beating (and the miss logic below closes the profile),
+        # so StrictBlocker will also close Trickster on its side.
+        if any(eid in APPBLOCKER_EXT_IDS and misses.get(eid, 1) == 0 for eid in baseline):
+            _beat_strictblocker()
 
         poll_num += 1
 
