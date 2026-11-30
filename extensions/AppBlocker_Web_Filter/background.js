@@ -64,10 +64,46 @@ function isExcepted(url) {
 }
 
 // Only http/https top-level pages are governed; extension/chrome/about pages pass.
+// ---- Adult-content blocking, done IN-BROWSER so it works even when the
+// browser proxies its own DNS and skips the system family-DNS filter (the
+// loophole anti-detect browsers like Trickster used). The extension sees the
+// real URL regardless of proxy, so it blocks at the source. ----
+const ADULT_HOSTS = new Set([
+  'pornhub.com','xvideos.com','xnxx.com','xhamster.com','redtube.com','youporn.com',
+  'tube8.com','spankbang.com','eporner.com','txxx.com','hqporner.com','porntrex.com',
+  'tnaflix.com','drtuber.com','nuvid.com','sunporno.com','porn.com','porndig.com',
+  'beeg.com','porn300.com','porngo.com','4tube.com','pornhd.com','sexu.com',
+  'brazzers.com','bangbros.com','realitykings.com','naughtyamerica.com','digitalplayground.com',
+  'onlyfans.com','fansly.com','manyvids.com','chaturbate.com','bongacams.com','stripchat.com',
+  'cam4.com','camsoda.com','myfreecams.com','livejasmin.com','flirt4free.com',
+  'nhentai.net','hentaihaven.xxx','hanime.tv','rule34.xxx','e621.net','gelbooru.com',
+  'fapello.com','coomer.su','kemono.su','motherless.com','spankwire.com','keezmovies.com',
+  'empflix.com','ashemaletube.com','pornpics.com','xxxbunker.com','javhd.com','javbus.com',
+  'thumbzilla.com','pornone.com','hotmovs.com','vxxx.com','fuq.com','xmoviesforyou.com'
+]);
+const ADULT_HINTS = ['porn','xvideos','xnxx','xhamster','redtube','youporn','hentai',
+  'brazzers','bangbros','chaturbate','onlyfans','rule34','camgirl','camsoda','spankbang',
+  'eporner','tnaflix','hqporner','fapello','nhentai','milf','xxx','escort'];
+// "sex" as a substring catches many adult sites but a handful of innocent names
+// too - allow those explicitly.
+const SEX_SAFE = ['sussex','essex','middlesex','wessex','sexton','sexagesima'];
+function isAdult(host) {
+  if (!host) return false;
+  const h = String(host).replace(/^www\./, '').toLowerCase();
+  for (const d of ADULT_HOSTS) { if (h === d || h.endsWith('.' + d)) return true; }
+  const labels = h.split('.');
+  for (const hint of ADULT_HINTS) { if (labels.some(l => l.includes(hint))) return true; }
+  if (labels.some(l => l.includes('sex') && !SEX_SAFE.some(s => l.includes(s)))) return true;
+  return false;
+}
+
+
 function shouldBlock(url) {
   if (!/^https?:\/\//i.test(url)) return false;
   const host = hostOf(url);
   if (ALWAYS_ALLOW_HOSTS.includes(host)) return false;
+  // 0) Adult content is blocked outright when the filter is on (proxy-proof).
+  if (CONFIG.adultEnabled && isAdult(host)) return true;
   // 1) Block-list sites are blocked, UNLESS this exact page is an exception.
   if (isBlockListed(host)) return !isExcepted(url);
   // 2) Web allow-list: block everything not explicitly allowed.
