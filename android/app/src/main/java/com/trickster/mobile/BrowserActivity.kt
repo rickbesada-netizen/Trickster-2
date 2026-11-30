@@ -45,6 +45,7 @@ class BrowserActivity : AppCompatActivity() {
     private var startUrl = ""
     private lateinit var fillBar: LinearLayout
     private lateinit var store: PasswordStore
+    private lateinit var helperLine: android.widget.TextView
     private var pagePort: WebExtension.Port? = null
     private var pageOrigin = ""
     private var lastPrompt = ""
@@ -127,9 +128,10 @@ class BrowserActivity : AppCompatActivity() {
         titleRow.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
         titleRow.addView(Ui.button(this, "Passwords", false) { passwordsDialog() }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 24; rightMargin = 8 })
         statusLine = Ui.text(this, "Loading your saved logins from the cloud...", 12f, Ui.MUTED).apply { setPadding(24, 0, 24, 4) }
+        helperLine = Ui.text(this, "Password helper: waiting for a page...", 12f, Ui.MUTED).apply { setPadding(24, 0, 24, 4) }
         bar.setPadding(8, 8, 8, 8)
         fillBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE; setPadding(8, 4, 8, 4) }
-        root.addView(titleRow); root.addView(statusLine); root.addView(fillBar); root.addView(bar); root.addView(progress, LinearLayout.LayoutParams(-1, Ui.dp(this, 3)))
+        root.addView(titleRow); root.addView(statusLine); root.addView(helperLine); root.addView(fillBar); root.addView(bar); root.addView(progress, LinearLayout.LayoutParams(-1, Ui.dp(this, 3)))
         root.addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
 
@@ -215,9 +217,12 @@ class BrowserActivity : AppCompatActivity() {
     private fun onPageMessage(m: JSONObject) {
         val origin = m.optString("origin")
         when (m.optString("type")) {
-            "hello" -> { pageOrigin = origin; fillBar.visibility = View.GONE }
-            "focus" -> { pageOrigin = origin; showFillBar() }
-            "capture" -> offerSave(origin, m.optString("user"), m.optString("pass"))
+            "hello" -> { pageOrigin = origin; fillBar.visibility = View.GONE; helperLine.text = "Password helper: on ${hostOf(origin)}" }
+            "focus" -> { pageOrigin = origin; helperLine.text = "Password helper: login box tapped on ${hostOf(origin)} (${store.forDomain(hostOf(origin)).size} saved)"; showFillBar() }
+            "capture" -> {
+                helperLine.text = "Password helper: saw a password typed on ${hostOf(origin)} (${m.optString("pass").length} characters, email ${if (m.optString("user").isBlank()) "not found" else "found"})"
+                offerSave(origin, m.optString("user"), m.optString("pass"))
+            }
         }
     }
 
@@ -234,7 +239,20 @@ class BrowserActivity : AppCompatActivity() {
     }
 
     private fun fill(l: Autocomplete.LoginEntry) {
-        pagePort?.postMessage(JSONObject().put("type", "fill").put("user", l.username).put("pass", l.password))
+        val port = pagePort
+        if (port != null) {
+            port.postMessage(JSONObject().put("type", "fill").put("user", l.username).put("pass", l.password))
+            return
+        }
+        // backup: fill by running a small script in the page
+        val js = "(function(u,p){function v(e){var r=e.getBoundingClientRect();return r.width>0&&r.height>0&&!e.disabled}" +
+            "function set(el,x){Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,x);" +
+            "el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}))}" +
+            "var pw=[].slice.call(document.querySelectorAll('input[type=password]')).filter(v)[0];" +
+            "var us=[].slice.call(document.querySelectorAll('input[type=email],input[type=text],input[type=tel],input:not([type])')).filter(function(e){return v(e)&&!e.readOnly})[0];" +
+            "if(us&&!us.value)set(us,u);if(pw)set(pw,p)})(" + JSONObject.quote(l.username) + "," + JSONObject.quote(l.password) + ")"
+        session.loadUri("javascript:" + android.net.Uri.encode(js))
+        helperLine.text = "Password helper: no link to the page, tried the backup fill"
     }
 
     private fun offerSave(origin: String, user: String, pass: String) {

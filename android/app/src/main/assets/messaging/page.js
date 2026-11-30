@@ -51,6 +51,10 @@
     if (b) capture();
   }, true);
   document.addEventListener("keydown", function (e) { if (e.key === "Enter") capture(); }, true);
+  // also when the user leaves the password box or changes it
+  document.addEventListener("focusout", function (e) { if (e.target && e.target.type === "password") capture(); }, true);
+  document.addEventListener("change", function (e) { if (e.target && e.target.type === "password") capture(); }, true);
+  window.addEventListener("pagehide", capture, true);
   document.addEventListener("focusin", function (e) {
     var t = e.target;
     if (t && t.tagName === "INPUT" && ["email", "text", "password", "tel", ""].indexOf(t.type || "") >= 0)
