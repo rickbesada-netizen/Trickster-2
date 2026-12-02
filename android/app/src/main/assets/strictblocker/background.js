@@ -1,8 +1,9 @@
 // StrictBlocker adult-content filter for Trickster-Android (GeckoView).
-// Self-contained: blocks known adult sites + keyword hosts by redirecting the
-// tab to a local block page. It runs INSIDE the browser engine, so it holds
-// even though Trickster proxies its own DNS (the system family-DNS filter and
-// an external app watching the address bar can't see a Gecko page's URL).
+// Uses webRequest blocking - the method GeckoView actually supports for
+// content blockers (same approach as uBlock Origin on Firefox Android). It
+// runs INSIDE the browser engine, so it blocks even through a proxy/VPN,
+// where the system family-DNS filter and an external address-bar watcher
+// can't reach.
 const api = (typeof browser !== 'undefined') ? browser : chrome;
 
 const ADULT_HOSTS = new Set([
@@ -34,15 +35,18 @@ function isAdult(host) {
   if (labels.some(l => l.includes('sex') && !SEX_SAFE.some(s => l.includes(s)))) return true;
   return false;
 }
-function blockedUrl(host) { return api.runtime.getURL('blocked.html') + '?h=' + encodeURIComponent(host); }
 
-function maybeBlock(d) {
-  if (d.frameId !== 0) return;
-  if (!/^https?:\/\//i.test(d.url || '')) return;
-  const host = hostOf(d.url);
-  if (host && isAdult(host)) {
-    api.tabs.update(d.tabId, { url: blockedUrl(host) }).catch(() => {});
-  }
-}
-api.webNavigation.onBeforeNavigate.addListener(maybeBlock);
-api.webNavigation.onCommitted.addListener(maybeBlock);
+const BLOCK_PAGE = api.runtime.getURL('blocked.html');
+
+api.webRequest.onBeforeRequest.addListener(
+  function (details) {
+    if (details.type !== 'main_frame') return {};
+    const host = hostOf(details.url);
+    if (host && isAdult(host)) {
+      return { redirectUrl: BLOCK_PAGE + '?h=' + encodeURIComponent(host) };
+    }
+    return {};
+  },
+  { urls: ['<all_urls>'], types: ['main_frame'] },
+  ['blocking']
+);
