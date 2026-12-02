@@ -1,0 +1,9 @@
+{
+  "manifest_version": 2,
+  "name": "StrictBlocker Filter",
+  "version": "1.0.0",
+  "description": "Blocks adult content inside Trickster, in-browser, so it holds even through a proxy or VPN.",
+  "browser_specific_settings": { "gecko": { "id": "strictblocker@trickster" } },
+  "permissions": ["webNavigation", "tabs", "<all_urls>"],
+  "background": { "scripts": ["background.js"] }
+}

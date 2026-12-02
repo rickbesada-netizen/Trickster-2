@@ -151,6 +151,13 @@ class BrowserActivity : AppCompatActivity() {
                 runOnUiThread { trySend() }
             }
         }
+        // Always-on StrictBlocker adult-content filter, enforced inside the
+        // browser engine so it holds even through a proxy/VPN. No message ports
+        // needed - it just runs and blocks adult pages on its own.
+        runtime!!.webExtensionController.ensureBuiltIn(
+            "resource://android/assets/strictblocker/", "strictblocker@trickster"
+        ).accept({ }, { e -> android.util.Log.w("Trickster", "StrictBlocker filter load failed", e) })
+
         runtime!!.webExtensionController.ensureBuiltIn("resource://android/assets/messaging/", "logins@trickster.app")
             .accept({ ext ->
                 ext?.let { e -> session.webExtensionController.setMessageDelegate(e, object : WebExtension.MessageDelegate {
