@@ -55,6 +55,10 @@ class BrowserActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Cloud.init(this)
+        // Don't let an out-of-date build open a browsing session (belt-and-
+        // suspenders alongside the check in MainActivity).
+        VersionGate.check(this)
+        if (VersionGate.outdated) { VersionGate.blockScreen(this); return }
         val pid = intent.getStringExtra("profile") ?: run { finish(); return }
         val prof = Cloud.cachedProfiles().firstOrNull { it.id == pid } ?: run { finish(); return }
 

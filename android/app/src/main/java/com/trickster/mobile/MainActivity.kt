@@ -19,6 +19,9 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Cloud.init(this)
+        // Force the newest version - block an old build (e.g. one without the
+        // adult-content filter) from being used to get around it.
+        VersionGate.check(this)
         if (!Cloud.signedIn) { startActivity(Intent(this, LoginActivity::class.java)); finish(); return }
 
         val root = LinearLayout(this).apply {

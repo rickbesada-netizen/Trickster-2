@@ -48,5 +48,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view android >/dev/null 2>&1 || gh release create android --title "Trickster Android" --notes "Trickster for Android"
-          gh release upload android Trickster-Android.apk --clobber
+          echo "{\"build\": ${{ github.run_number }}}" > version.json
+          gh release upload android Trickster-Android.apk version.json --clobber
           gh release edit android --notes "Build ${{ github.run_number }}. Download Trickster-Android.apk on your phone and open it to install (allow 'install unknown apps' for your browser when asked). Built from commit ${{ github.sha }}."
