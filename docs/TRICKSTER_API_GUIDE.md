@@ -327,6 +327,38 @@ SOCKS is accepted as `socks5://host:port`. Send the proxy with `profile-update-p
 - **Only this computer** can call the API. To control Trickster on a different computer, run the script on that computer.
 
 ---
+## 10b. Controlling other computers (My Computers)
+
+Every Trickster signed in to the **same account** is linked through the cloud. One computer can act as the controller:
+a script on it (or the **My Computers** button in the app) can open and close profiles on the others, or send them a
+page to visit. The other computers only need Trickster open (it can run in the background) and signed in.
+First time only: **My Computers** shows a one-minute setup step (copy code, paste into the Supabase SQL Editor, Run).
+
+All endpoints are POST `/api/v2/<name>` like the rest. `devices` is `"all"` (every online computer, the default),
+a computer name, or a list of names. Offline computers are skipped and reported in `skipped`.
+
+| Endpoint | Body | What it does |
+|---|---|---|
+| `devices-list` | `{}` | Every computer on the account: `name`, `online`, `open_profiles`, `jobs_running`, `this` |
+| `devices-open-profile` | `{"devices": "all", "profile_id": "14"}` | Open that profile on those computers |
+| `devices-close-profile` | `{"devices": ["Laptop 2"], "profile_id": "14"}` | Close it |
+| `devices-close-all` | `{"devices": "all"}` | Close every open profile |
+| `devices-run-pages` | `{"devices": "all", "profile_id": "14", "url": "https://example.com", "seconds": 30, "scroll": true}` | Open the profile, visit the page for that long (scrolling), then close it. `pages` (a list of `{url, seconds, scroll}`) can be used instead of `url`. |
+
+Each returns `{"sent_to": [...], "skipped": [...]}`. The command is picked up by each computer within a few seconds.
+`profile_id` can be the NO., the full name or a unique part of it; the profile must exist on that computer
+(profiles sync through the cloud). Progress shows under **Recent** in the My Computers panel.
+
+Example:
+```python
+import requests
+H = {"Authorization": "Bearer " + TOKEN}
+def call(name, body): return requests.post(f"http://127.0.0.1:53200/api/v2/{name}", json=body, headers=H).json()
+print(call("devices-list", {}))
+print(call("devices-run-pages", {"devices": "all", "profile_id": "14", "url": "https://example.com", "seconds": 45}))
+```
+
+---
 ## 10. Troubleshooting
 
 | Symptom | Cause and fix |
@@ -349,5 +381,6 @@ Give an AI assistant this file and then paste:
 
 ---
 ## 12. Changelog
+- My Computers: control other signed-in computers (devices-* endpoints).
 - Build 21: this guide; "Test it now" button; friendly page when the address is opened in a browser.
 - Build 19-20: ixBrowser-style endpoints (profiles, groups, cookies, cache, tiles), Python client, panel Copy link and Copy token.

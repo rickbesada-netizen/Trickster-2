@@ -1395,3 +1395,127 @@ updateInstall.addEventListener('click', async () => {
     updateInstall.disabled = false;
   }
 });
+
+
+// --- My Computers: control every Trickster signed in to this account ---
+const devicesModal = document.getElementById('devices-modal');
+let devicesTimer = null;
+let devicesChecked = new Set();   // device ids ticked in the list ('all' when none ticked)
+let devicesSql = '';
+
+function esc(t) {
+  return String(t == null ? '' : t).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function devicesTarget() {
+  return devicesChecked.size ? Array.from(devicesChecked) : 'all';
+}
+
+function renderDevices(st) {
+  const setup = document.getElementById('devices-setup');
+  const main = document.getElementById('devices-main');
+  const msg = document.getElementById('devices-message');
+  if (!st.ok || !st.signed_in) {
+    setup.hidden = true; main.hidden = true;
+    msg.textContent = st.message || 'Sign in to your account first.';
+    return;
+  }
+  msg.textContent = st.warning || '';
+  if (st.needs_setup) { setup.hidden = false; main.hidden = true; return; }
+  setup.hidden = true; main.hidden = false;
+  document.getElementById('devices-this-name').textContent = st.this_device.name;
+
+  const list = document.getElementById('devices-list');
+  list.innerHTML = '';
+  st.devices.forEach(d => {
+    const row = document.createElement('label');
+    row.style.cssText = 'display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.style.width = 'auto';
+    cb.disabled = !d.online;
+    cb.checked = devicesChecked.has(d.device_id);
+    cb.addEventListener('change', () => {
+      if (cb.checked) devicesChecked.add(d.device_id); else devicesChecked.delete(d.device_id);
+    });
+    const dot = document.createElement('span');
+    dot.className = 'status-dot ' + (d.online ? 'ok' : 'bad');
+    const info = document.createElement('span');
+    const open = d.open_profiles.length ? d.open_profiles.length + ' open' : 'nothing open';
+    info.innerHTML = '<strong>' + esc(d.name) + '</strong>' + (d.this ? ' (this computer)' : '') +
+      ' <span style="opacity:.7">- ' + (d.online ? 'online, ' + esc(open) : 'offline') +
+      (d.jobs_running ? ', ' + d.jobs_running + ' job(s) running' : '') + '</span>';
+    row.append(cb, dot, info);
+    list.appendChild(row);
+  });
+  if (!st.devices.length) list.textContent = 'No computers yet.';
+  const hint = document.createElement('div');
+  hint.className = 'modal-sub';
+  hint.textContent = devicesChecked.size ? 'Sending to the ticked computers.' : 'Nothing ticked = sends to ALL online computers.';
+  list.appendChild(hint);
+
+  const dl = document.getElementById('devices-profile-options');
+  if (dl.childElementCount !== st.profiles.length) {
+    dl.innerHTML = st.profiles.map(p => '<option value="' + esc(p) + '">').join('');
+  }
+  const act = document.getElementById('devices-activity');
+  act.innerHTML = st.activity.length ? st.activity.map(a =>
+    '<div>' + esc(a.device) + ': ' + esc(a.what) + ' - <strong>' + esc(a.status) + '</strong>' +
+    (a.note ? ' (' + esc(a.note) + ')' : '') + '</div>').join('') : 'Nothing sent yet.';
+}
+
+async function refreshDevices() {
+  try { renderDevices(await window.pywebview.api.devices_status()); }
+  catch (e) { document.getElementById('devices-message').textContent = String(e); }
+}
+
+async function devicesSend(promise) {
+  const res = await promise;
+  document.getElementById('devices-result').textContent = res.message || '';
+  await refreshDevices();
+}
+
+document.getElementById('nav-devices').addEventListener('click', async (e) => {
+  e.preventDefault();
+  devicesModal.hidden = false;
+  document.getElementById('devices-message').textContent = 'Loading...';
+  await refreshDevices();
+  if (devicesTimer) clearInterval(devicesTimer);
+  devicesTimer = setInterval(refreshDevices, 4000);
+});
+document.getElementById('devices-close').addEventListener('click', () => {
+  devicesModal.hidden = true;
+  if (devicesTimer) clearInterval(devicesTimer);
+  devicesTimer = null;
+});
+document.getElementById('devices-recheck').addEventListener('click', refreshDevices);
+document.getElementById('devices-copy-sql').addEventListener('click', async () => {
+  if (!devicesSql) devicesSql = (await window.pywebview.api.devices_setup_sql()).sql;
+  copyText(devicesSql, 'Setup code copied. Now paste it into the Supabase SQL Editor and press Run.');
+});
+document.getElementById('devices-open-supabase').addEventListener('click', () => {
+  window.pywebview.api.devices_open_supabase();
+});
+document.getElementById('devices-rename').addEventListener('click', async (e) => {
+  e.preventDefault();
+  document.getElementById('devices-rename-row').hidden = false;
+  document.getElementById('devices-rename-input').value = document.getElementById('devices-this-name').textContent;
+  document.getElementById('devices-rename-input').focus();
+});
+document.getElementById('devices-rename-save').addEventListener('click', async () => {
+  const res = await window.pywebview.api.devices_rename(document.getElementById('devices-rename-input').value);
+  if (!res.ok) { document.getElementById('devices-result').textContent = res.message; return; }
+  document.getElementById('devices-rename-row').hidden = true;
+  await refreshDevices();
+});
+document.getElementById('devices-open-btn').addEventListener('click', () =>
+  devicesSend(window.pywebview.api.devices_command(devicesTarget(), 'open', document.getElementById('devices-profile').value)));
+document.getElementById('devices-close-btn').addEventListener('click', () =>
+  devicesSend(window.pywebview.api.devices_command(devicesTarget(), 'close', document.getElementById('devices-profile').value)));
+document.getElementById('devices-closeall-btn').addEventListener('click', () =>
+  devicesSend(window.pywebview.api.devices_command(devicesTarget(), 'close_all', null)));
+document.getElementById('devices-run-btn').addEventListener('click', () =>
+  devicesSend(window.pywebview.api.devices_job(
+    devicesTarget(), document.getElementById('devices-profile').value,
+    document.getElementById('devices-url').value,
+    parseInt(document.getElementById('devices-seconds').value, 10) || 30,
+    document.getElementById('devices-scroll').checked)));

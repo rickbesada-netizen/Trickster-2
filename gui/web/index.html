@@ -54,6 +54,7 @@
         <a class="nav-item active" href="#">Profile List</a>
         <a class="nav-item" id="nav-plan" href="#">Timed Plan</a>
         <a class="nav-item" id="nav-fleet" href="#">Fleet Schedule</a>
+        <a class="nav-item" id="nav-devices" href="#">My Computers</a>
       </div>
       <div class="nav-section">
         <div class="nav-label">Groups</div>
@@ -516,6 +517,66 @@
         <button class="btn btn-ghost" id="fleet-save">Save configuration</button>
         <button class="btn btn-danger" id="fleet-stop">Stop fleet</button>
         <button class="btn btn-primary" id="fleet-start">Start fleet</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- My Computers: control every Trickster signed in to this account -->
+  <div class="modal-overlay" id="devices-modal" hidden>
+    <div class="modal modal-wide" role="dialog" aria-labelledby="devices-modal-title" style="width:680px;">
+      <h2 id="devices-modal-title">My Computers</h2>
+      <p class="modal-sub" id="devices-intro">Every computer signed in to your Trickster account shows up here.
+        Use this one as the controller: pick which computers, then open profiles or send a page to visit.
+        The other computers need Trickster open (it can sit in the background).</p>
+
+      <div id="devices-setup" hidden>
+        <p class="modal-sub"><strong>One-time setup (about 1 minute).</strong>
+          1) Click <em>Copy setup code</em>. 2) Click <em>Open Supabase</em>, choose your project, then <em>SQL Editor</em>
+          &rarr; <em>New query</em>. 3) Paste, press <em>Run</em>. 4) Come back and click <em>Check again</em>.</p>
+        <div class="modal-actions" style="justify-content:flex-start;">
+          <button class="btn btn-primary" id="devices-copy-sql">Copy setup code</button>
+          <button class="btn btn-ghost" id="devices-open-supabase">Open Supabase</button>
+          <button class="btn btn-ghost" id="devices-recheck">Check again</button>
+        </div>
+      </div>
+
+      <div id="devices-main" hidden>
+        <p class="modal-sub" style="margin-bottom:6px;">This computer is called
+          <strong id="devices-this-name"></strong>
+          <a href="#" id="devices-rename">rename</a></p>
+        <div class="modal-actions" id="devices-rename-row" style="justify-content:flex-start;margin-top:0;" hidden>
+          <input id="devices-rename-input" style="flex:1;" maxlength="60" />
+          <button class="btn btn-primary" id="devices-rename-save">Save name</button>
+        </div>
+        <div id="devices-list" style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px;"></div>
+
+        <label class="field"><span>Profile</span>
+          <input id="devices-profile" list="devices-profile-options" placeholder="e.g. 14 or profile_014_windows_desktop" autocomplete="off" />
+          <datalist id="devices-profile-options"></datalist>
+        </label>
+        <div class="modal-actions" style="justify-content:flex-start;margin-top:0;">
+          <button class="btn btn-primary" id="devices-open-btn">Open profile</button>
+          <button class="btn btn-ghost" id="devices-close-btn">Close profile</button>
+          <button class="btn btn-danger" id="devices-closeall-btn">Close all profiles</button>
+        </div>
+
+        <label class="field"><span>Visit a page (opens the profile, scrolls, then closes it)</span>
+          <input id="devices-url" placeholder="https://example.com" autocomplete="off" />
+        </label>
+        <div class="modal-actions" style="justify-content:flex-start;margin-top:0;">
+          <label class="field" style="width:110px;"><span>Seconds</span>
+            <input id="devices-seconds" type="number" min="5" value="30" /></label>
+          <label class="field" style="flex-direction:row;align-items:center;gap:8px;">
+            <input type="checkbox" id="devices-scroll" checked style="width:auto;" /><span>Scroll</span></label>
+          <button class="btn btn-primary" id="devices-run-btn">Send</button>
+        </div>
+        <p class="modal-sub" id="devices-result"></p>
+        <div class="nav-label" style="margin-top:8px;">Recent</div>
+        <div id="devices-activity" class="modal-sub"></div>
+      </div>
+      <p class="modal-sub" id="devices-message"></p>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="devices-close">Close</button>
       </div>
     </div>
   </div>

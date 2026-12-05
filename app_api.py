@@ -312,8 +312,10 @@ class ProfileRunner:
 
 class LocalApi:
     def __init__(self, runner: ProfileRunner, files_fn: Callable[[], List[Path]],
-                 describe_fn: Callable[[Path, int], dict], bulk_assign_fn: Callable[[str], dict]):
+                 describe_fn: Callable[[Path, int], dict], bulk_assign_fn: Callable[[str], dict],
+                 devices_fn: Optional[Callable[[], object]] = None):
         self.runner = runner
+        self._devices = devices_fn or (lambda: None)
         self._files = files_fn
         self._describe = describe_fn
         self._bulk_assign = bulk_assign_fn
@@ -780,6 +782,53 @@ class LocalApi:
             win32gui.MoveWindow(hwnd, (i % cols) * w, (i // cols) * h, w, h, True)
         return {"arranged": len(wins), "columns": cols}
 
+    # -- other computers signed in to the same account (see device_agent.py) --
+    def _agent(self):
+        agent = self._devices()
+        if agent is None:
+            raise ApiError(1010, "Sign in to your Trickster account in the app first - devices are linked through it.")
+        return agent
+
+    def _targets(self, body):
+        return body.get("devices", body.get("device", "all"))
+
+    def devices_list(self, body):
+        try:
+            return {"devices": self._agent().devices()}
+        except ApiError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise ApiError(1011, f"Couldn't read the device list: {e}")
+
+    def _device_send(self, fn):
+        try:
+            return fn()
+        except ValueError as e:
+            raise ApiError(1000, str(e))
+        except ApiError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise ApiError(1011, f"Couldn't send that: {e}")
+
+    def devices_open(self, body):
+        agent = self._agent()
+        return self._device_send(lambda: agent.send_command(self._targets(body), "open", body.get("profile_id")))
+
+    def devices_close(self, body):
+        agent = self._agent()
+        return self._device_send(lambda: agent.send_command(self._targets(body), "close", body.get("profile_id")))
+
+    def devices_close_all(self, body):
+        agent = self._agent()
+        return self._device_send(lambda: agent.send_command(self._targets(body), "close_all"))
+
+    def devices_run(self, body):
+        agent = self._agent()
+        pages = body.get("pages")
+        if not pages and body.get("url"):
+            pages = [{"url": body["url"], "seconds": int(body.get("seconds", 30)), "scroll": bool(body.get("scroll", True))}]
+        return self._device_send(lambda: agent.send_job(self._targets(body), body.get("profile_id"), pages or []))
+
     def native_opened_list(self, body):
         return {"list": [e for e in self.runner.opened() if e.get("source") != "api"]}
 
@@ -816,6 +865,11 @@ class LocalApi:
         "profile-open-state-reset": "profile_open_state_reset",
         "profile-opened-list-arrange-tile": "arrange_tile",
         "native-client-profile-opened-list": "native_opened_list",
+        "devices-list": "devices_list",
+        "devices-open-profile": "devices_open",
+        "devices-close-profile": "devices_close",
+        "devices-close-all": "devices_close_all",
+        "devices-run-pages": "devices_run",
     }
 
     def dispatch(self, route: str, body: dict):

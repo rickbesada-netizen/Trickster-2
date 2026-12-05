@@ -37,6 +37,7 @@ import bulk_proxy
 import app_api
 import plan_runner
 import fleet_scheduler
+import device_agent
 import generate_profiles as generate_profiles_module
 import launcher
 import extension_policy
@@ -170,7 +171,9 @@ class Api:
         # Built-in local API (see app_api.py). Underscore-prefixed on
         # purpose: pywebview only exposes public attributes to the JS side.
         self._runner = app_api.ProfileRunner(launcher, self._profile_files, lambda: self.cloud)
-        self._local_api = app_api.LocalApi(self._runner, self._profile_files, self._api_describe, self.bulk_assign_proxies)
+        self._agent = None  # linked-computers helper, started once signed in (see device_agent.py)
+        self._local_api = app_api.LocalApi(self._runner, self._profile_files, self._api_describe, self.bulk_assign_proxies,
+                                           devices_fn=lambda: self._agent)
         self._local_api.configure(PROFILES_DIR, launcher.USER_DATA_ROOT)
         self._plan = plan_runner.PlanRunner(self._runner, self._profile_files)
         self._fleet = fleet_scheduler.FleetController(WRITABLE_DIR / 'fleet_config.json')
@@ -1504,9 +1507,107 @@ class Api:
 
     # --- Cloud sync (Supabase) ---
 
+    # --- Linked computers (see device_agent.py) ---
+
+    def _start_agent(self):
+        """Makes this computer show up for the account's other Tricksters, and listen for them."""
+        try:
+            if self._agent is not None:
+                self._agent.stop()
+            store = device_agent.CloudDeviceStore(self.cloud, "")
+            if not store.tables_ready():
+                self._agent = device_agent.DeviceAgent(
+                    store, self._runner, self._profile_files,
+                    lambda: plan_runner.PlanRunner(self._runner, self._profile_files),
+                    WRITABLE_DIR / "device_identity.json", version=self._app_version())
+                self._agent_needs_setup = True
+                return
+            self._agent_needs_setup = False
+            self._agent = device_agent.DeviceAgent(
+                store, self._runner, self._profile_files,
+                lambda: plan_runner.PlanRunner(self._runner, self._profile_files),
+                WRITABLE_DIR / "device_identity.json", version=self._app_version())
+            self._agent.start()
+        except Exception as e:  # noqa: BLE001
+            print(f"[devices] couldn't start: {e}", flush=True)
+
+    def _stop_agent(self):
+        if self._agent is not None:
+            self._agent.stop()
+        self._agent = None
+
+    def _app_version(self):
+        try:
+            return (WRITABLE_DIR / "version.txt").read_text().strip()
+        except OSError:
+            return ""
+
+    def devices_status(self):
+        if not self.cloud.is_signed_in():
+            return {"ok": False, "signed_in": False, "message": "Sign in to your account first (Cloud Sync, bottom left)."}
+        if self._agent is None:
+            self._start_agent()
+        if getattr(self, "_agent_needs_setup", False):
+            try:
+                if self._agent.store.tables_ready():
+                    self._start_agent()
+            except Exception:  # noqa: BLE001
+                pass
+        if getattr(self, "_agent_needs_setup", False) or self._agent is None:
+            return {"ok": True, "signed_in": True, "needs_setup": True}
+        try:
+            devices = self._agent.devices()
+            return {"ok": True, "signed_in": True, "needs_setup": False,
+                    "this_device": {"device_id": self._agent.device_id, "name": self._agent.name},
+                    "devices": devices, "activity": self._agent.activity(),
+                    "profiles": [p.stem for p in self._profile_files()],
+                    "warning": self._agent.last_error}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "signed_in": True, "message": f"Couldn't reach the cloud: {e}"}
+
+    def devices_open_supabase(self):
+        import webbrowser
+        webbrowser.open("https://supabase.com/dashboard/project/jmjpuzdjbyaylcfreger/sql/new")
+        return {"ok": True}
+
+    def devices_setup_sql(self):
+        return {"sql": device_agent.SETUP_SQL}
+
+    def devices_rename(self, name):
+        try:
+            return {"ok": True, "name": self._agent.rename(name)}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "message": str(e)}
+
+    def devices_command(self, target, command, profile_id=None):
+        try:
+            res = self._agent.send_command(target, command, profile_id)
+            return {"ok": True, **res, "message": self._sent_message(res)}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "message": str(e)}
+
+    def devices_job(self, target, profile_id, url, seconds, scroll):
+        try:
+            norm = plan_runner.normalise_url(url)
+            if not norm:
+                return {"ok": False, "message": "That web address doesn't look right."}
+            pages = [{"url": norm, "seconds": max(plan_runner.MIN_SECONDS, int(seconds or 30)), "scroll": bool(scroll)}]
+            res = self._agent.send_job(target, profile_id, pages)
+            return {"ok": True, **res, "message": self._sent_message(res)}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "message": str(e)}
+
+    @staticmethod
+    def _sent_message(res):
+        msg = f"Sent to {len(res['sent_to'])} computer(s)" + (": " + ", ".join(res["sent_to"]) if res["sent_to"] else ".")
+        if res["skipped"]:
+            msg += " Skipped: " + ", ".join(f"{s['device']} ({s['reason']})" for s in res["skipped"])
+        return msg
+
     def cloud_sign_in(self, email, password):
         try:
             self.cloud.sign_in(email, password)
+            self._start_agent()
             return {"ok": True, "message": f"Signed in as {email}"}
         except Exception as e:
             return {"ok": False, "message": str(e)}
@@ -1523,10 +1624,13 @@ class Api:
 
     def cloud_try_restore(self):
         restored = self.cloud.try_restore_session()
+        if restored:
+            self._start_agent()
         return {"signed_in": restored, "email": self.cloud.user.email if restored else None,
                 "offline": bool(getattr(self.cloud, "offline", False))}
 
     def cloud_sign_out(self):
+        self._stop_agent()
         self.cloud.sign_out()
         return {"ok": True}
 
