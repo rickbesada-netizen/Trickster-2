@@ -1445,11 +1445,12 @@ function renderDevices(st) {
       ' <span style="opacity:.7">- ' + (d.online ? 'online, ' + esc(open) : 'offline' + (d.seconds_ago < 86400 ? ', last seen ' + (d.seconds_ago < 120 ? d.seconds_ago + ' sec' : Math.round(d.seconds_ago / 60) + ' min') + ' ago' : '')) +
       (d.jobs_running ? ', ' + d.jobs_running + ' job(s) running' : '') + '</span>';
     row.append(cb, dot, info);
-    if (!d.online && !d.this) {
+    if (!d.this) {
       const rm = document.createElement('button');
       rm.className = 'btn btn-ghost';
       rm.style.cssText = 'margin-left:auto;padding:4px 10px;';
       rm.textContent = 'Remove';
+      rm.title = d.online ? 'Takes it off the list. It comes back by itself while Trickster is open on it.' : 'Takes it off the list.';
       rm.addEventListener('click', async (ev) => {
         ev.preventDefault(); ev.stopPropagation();
         const res = await window.pywebview.api.devices_remove(d.device_id);
