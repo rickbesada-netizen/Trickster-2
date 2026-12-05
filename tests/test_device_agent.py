@@ -43,6 +43,9 @@ class FakeStore:
         self.jobs.append({"id": f"j{len(self.jobs)}", "device_id": device_id, "profile_id": profile_id,
                           "pages": pages, "status": "queued", "created_at": ago(1)})
 
+    def remove_device(self, device_id):
+        self.devices = [d for d in self.devices if d['device_id'] != device_id]
+
     def recent_commands(self, limit=12): return self.commands
     def recent_jobs(self, limit=12): return self.jobs
 
@@ -90,6 +93,20 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(device_agent.load_identity(self.tmp / "id.json")["name"], "Office PC")
         with self.assertRaises(ValueError):
             self.agent.rename("  ")
+
+    def test_remove_offline_but_not_self(self):
+        self.agent.remove_device("c")
+        self.assertNotIn("Laptop C", [d["name"] for d in self.agent.devices()])
+        with self.assertRaises(ValueError):
+            self.agent.remove_device(self.agent.device_id)
+
+    def test_id_is_stable_for_this_computer(self):
+        self.assertEqual(device_agent.make_device_id(), device_agent.make_device_id())
+
+    def test_reinstall_leftover_with_same_name_is_dropped(self):
+        self.store.devices.append({"device_id": "old", "name": self.agent.name, "last_seen": ago(900), "open_profiles": []})
+        self.agent.report()
+        self.assertNotIn("old", [d["device_id"] for d in self.agent.devices()])
 
     def test_online_and_offline(self):
         by = {d["name"]: d for d in self.agent.devices()}

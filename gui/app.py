@@ -1570,6 +1570,13 @@ class Api:
         webbrowser.open("https://supabase.com/dashboard/project/jmjpuzdjbyaylcfreger/sql/new")
         return {"ok": True}
 
+    def devices_remove(self, device_id):
+        try:
+            self._agent.remove_device(device_id)
+            return {"ok": True}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "message": str(e)}
+
     def devices_setup_sql(self):
         return {"sql": device_agent.SETUP_SQL}
 

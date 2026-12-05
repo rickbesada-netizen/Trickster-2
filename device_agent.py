@@ -185,7 +185,15 @@ def _age_seconds(stamp):
 
 
 def make_device_id():
-    return uuid.uuid4().hex[:12]
+    """Same value every time on the same computer + Windows user, so reinstalling Trickster
+    doesn't make this computer look like a new one."""
+    import hashlib
+    try:
+        user = Path.home().name
+    except Exception:  # noqa: BLE001
+        user = ""
+    raw = f"{platform.system()}|{platform.node()}|{uuid.getnode()}|{user}"
+    return hashlib.sha1(raw.encode()).hexdigest()[:12]
 
 
 def load_identity(path: Path):
@@ -277,6 +285,9 @@ class CloudDeviceStore:
             "status": "done" if ok else "failed", "finished_at": _now(), "result": result,
         }).eq("id", job_id).execute()
 
+    def remove_device(self, device_id):
+        self._c.table("devices").delete().eq("org_id", self.org_id).eq("device_id", device_id).execute()
+
     # -- controller side --
     def list_devices(self):
         try:
@@ -341,6 +352,21 @@ class DeviceAgent:
         self.report()
         return name
 
+    def remove_device(self, device_id):
+        """Takes an offline computer off the list (it comes back by itself if it signs in again)."""
+        if device_id == self.device_id:
+            raise ValueError("That's this computer.")
+        self.store.remove_device(device_id)
+
+    def _drop_old_copies(self):
+        """A reinstall can leave an older offline entry with this computer's name: remove it."""
+        for d in self.devices():
+            if d["name"] == self.name and d["device_id"] != self.device_id and not d["online"]:
+                try:
+                    self.store.remove_device(d["device_id"])
+                except Exception:  # noqa: BLE001
+                    pass
+
     # ---------- background loop ----------
     def start(self):
         if self._thread and self._thread.is_alive():
@@ -383,8 +409,11 @@ class DeviceAgent:
             opened = [e["profile_id"] for e in self.runner.opened()]
             running = self._worker.running() if self._worker else 0
             self.store.report(self.name, opened, running, self.version)
+            first = self._last_beat == 0.0
             self._last_beat = time.monotonic()
             self.last_error = None
+            if first:
+                self._drop_old_copies()
         except Exception as e:  # noqa: BLE001
             self._note_error(f"couldn't report in: {e}")
 
