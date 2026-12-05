@@ -43,6 +43,28 @@ create policy "members can manage their org's device commands"
   using (org_id in (select org_id from memberships where user_id = auth.uid()))
   with check (org_id in (select org_id from memberships where user_id = auth.uid()));
 
+-- The cloud stamps "last seen" itself, so a wrong clock on any computer can't make it look offline.
+create or replace function devices_touch() returns trigger
+language plpgsql as $$
+begin
+  new.last_seen = now();
+  return new;
+end;
+$$;
+drop trigger if exists devices_touch_trg on devices;
+create trigger devices_touch_trg before insert or update on devices
+  for each row execute function devices_touch();
+
+create or replace function list_devices_status()
+returns table (device_id text, name text, open_profiles jsonb, jobs_running int, app_version text,
+               last_seen timestamptz, seconds_ago int)
+language sql
+as $$
+  select d.device_id, d.name, d.open_profiles, d.jobs_running, d.app_version, d.last_seen,
+         extract(epoch from (now() - d.last_seen))::int
+    from devices d order by d.name;
+$$;
+
 -- The job list (pages to visit on a profile). Created here if it was never set up.
 create table if not exists jobs (
   id uuid primary key default gen_random_uuid(),

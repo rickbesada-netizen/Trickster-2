@@ -97,6 +97,13 @@ class AgentTests(unittest.TestCase):
         self.assertFalse(by["Laptop C"]["online"])
         self.assertTrue(by[self.agent.name]["this"])
 
+    def test_cloud_clock_wins_over_local_clock(self):
+        # laptop's own timestamp looks ancient (wrong clock) but the cloud says it reported 4 seconds ago
+        self.store.devices[1].update({"last_seen": ago(5000), "seconds_ago": 4})
+        by = {d["name"]: d for d in self.agent.devices()}
+        self.assertTrue(by["Laptop B"]["online"])
+        self.assertEqual(by["Laptop B"]["seconds_ago"], 4)
+
     def test_all_goes_to_online_only(self):
         res = self.agent.send_command("all", "open", "14")
         self.assertEqual(sorted(res["sent_to"]), sorted([self.agent.name, "Laptop B"]))

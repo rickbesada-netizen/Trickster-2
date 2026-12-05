@@ -1442,7 +1442,7 @@ function renderDevices(st) {
     const info = document.createElement('span');
     const open = d.open_profiles.length ? d.open_profiles.length + ' open' : 'nothing open';
     info.innerHTML = '<strong>' + esc(d.name) + '</strong>' + (d.this ? ' (this computer)' : '') +
-      ' <span style="opacity:.7">- ' + (d.online ? 'online, ' + esc(open) : 'offline') +
+      ' <span style="opacity:.7">- ' + (d.online ? 'online, ' + esc(open) : 'offline' + (d.seconds_ago < 86400 ? ', last seen ' + (d.seconds_ago < 120 ? d.seconds_ago + ' sec' : Math.round(d.seconds_ago / 60) + ' min') + ' ago' : '')) +
       (d.jobs_running ? ', ' + d.jobs_running + ' job(s) running' : '') + '</span>';
     row.append(cb, dot, info);
     list.appendChild(row);

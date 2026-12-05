@@ -72,6 +72,28 @@ create policy "members can manage their org's device commands"
   using (org_id in (select org_id from memberships where user_id = auth.uid()))
   with check (org_id in (select org_id from memberships where user_id = auth.uid()));
 
+-- The cloud stamps "last seen" itself, so a wrong clock on any computer can't make it look offline.
+create or replace function devices_touch() returns trigger
+language plpgsql as $$
+begin
+  new.last_seen = now();
+  return new;
+end;
+$$;
+drop trigger if exists devices_touch_trg on devices;
+create trigger devices_touch_trg before insert or update on devices
+  for each row execute function devices_touch();
+
+create or replace function list_devices_status()
+returns table (device_id text, name text, open_profiles jsonb, jobs_running int, app_version text,
+               last_seen timestamptz, seconds_ago int)
+language sql
+as $$
+  select d.device_id, d.name, d.open_profiles, d.jobs_running, d.app_version, d.last_seen,
+         extract(epoch from (now() - d.last_seen))::int
+    from devices d order by d.name;
+$$;
+
 -- The job list (pages to visit on a profile). Created here if it was never set up.
 create table if not exists jobs (
   id uuid primary key default gen_random_uuid(),
@@ -257,7 +279,10 @@ class CloudDeviceStore:
 
     # -- controller side --
     def list_devices(self):
-        return self._c.table("devices").select("*").order("name").execute().data or []
+        try:
+            return self._c.rpc("list_devices_status").execute().data or []
+        except Exception:  # noqa: BLE001 - older setup without the function: fall back to the plain table
+            return self._c.table("devices").select("*").order("name").execute().data or []
 
     def add_command(self, device_id, command, profile_id):
         row = {"org_id": self.org_id, "device_id": device_id, "command": command}
@@ -420,9 +445,12 @@ class DeviceAgent:
         """Every device on the account, with online/offline."""
         out = []
         for d in self.store.list_devices():
+            ago = d.get("seconds_ago")           # measured by the cloud's clock when available
+            if ago is None:
+                ago = _age_seconds(d.get("last_seen"))
             out.append({
                 "device_id": d["device_id"], "name": d.get("name") or d["device_id"],
-                "online": _age_seconds(d.get("last_seen")) <= ONLINE_SECONDS,
+                "online": ago <= ONLINE_SECONDS, "seconds_ago": int(ago),
                 "open_profiles": d.get("open_profiles") or [],
                 "jobs_running": d.get("jobs_running") or 0,
                 "app_version": d.get("app_version") or "",
