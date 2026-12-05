@@ -72,6 +72,33 @@ create policy "members can manage their org's device commands"
   using (org_id in (select org_id from memberships where user_id = auth.uid()))
   with check (org_id in (select org_id from memberships where user_id = auth.uid()));
 
+-- The job list (pages to visit on a profile). Created here if it was never set up.
+create table if not exists jobs (
+  id uuid primary key default gen_random_uuid(),
+  org_id uuid not null references organizations(id) on delete cascade,
+  profile_id text not null,
+  pages jsonb not null,
+  run_at timestamptz not null default now(),
+  status text not null default 'queued'
+    check (status in ('queued', 'running', 'done', 'failed')),
+  worker text,
+  attempts int not null default 0,
+  heartbeat timestamptz,
+  started_at timestamptz,
+  finished_at timestamptz,
+  result jsonb,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists jobs_queue_idx on jobs (org_id, status, run_at);
+
+alter table jobs enable row level security;
+drop policy if exists "members can manage their org's jobs" on jobs;
+create policy "members can manage their org's jobs"
+  on jobs for all
+  using (org_id in (select org_id from memberships where user_id = auth.uid()))
+  with check (org_id in (select org_id from memberships where user_id = auth.uid()));
+
 -- Jobs can now be aimed at one device. Empty = any worker (as before).
 alter table jobs add column if not exists device_id text;
 
