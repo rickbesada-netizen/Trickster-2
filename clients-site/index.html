@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Account access</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="wrap">
+    <header>
+      <div class="mark" aria-hidden="true"></div>
+      <p class="who" id="who">Account access</p>
+    </header>
+
+    <section id="loading" class="card"><p>Loading your page...</p></section>
+
+    <section id="invalid" class="card" hidden>
+      <h1>This link isn't working</h1>
+      <p>Check that you opened the whole link you were sent, or ask the person who sent it for a new one.</p>
+    </section>
+
+    <section id="consent" class="card" hidden>
+      <h1>Hi <span id="c-name"></span>, one quick thing</h1>
+      <p class="lead"><span class="biz-cap"></span> will set up and manage your TikTok and Instagram accounts for you.
+        To do that, those apps sometimes text a verification code to your mobile number.
+        Please read this and, if you're happy, agree at the bottom.</p>
+
+      <h2>What you're agreeing to</h2>
+      <ol class="terms">
+        <li><strong>Your number is only for codes.</strong> We use your mobile number only to receive verification codes from TikTok and Instagram when we sign up or log in on your behalf.</li>
+        <li><strong>You type the code in.</strong> When we ask for a code, you'll be asked to type the text message into this page. It takes a few seconds.</li>
+        <li><strong>Who can see it.</strong> Staff who manage your accounts can see the code you type. Nobody can see your other messages, and we never ask for your bank codes, passwords or messages.</li>
+        <li><strong>Codes aren't kept.</strong> A code is erased as soon as it's been used, or after 15 minutes. We keep a log of when a code was requested, never the code itself.</li>
+        <li><strong>The accounts are yours.</strong> You can ask for the login details or take the accounts back at any time.</li>
+        <li><strong>Some checks are yours to do.</strong> If TikTok or Instagram asks for a selfie or photo ID, only you can do that. We'll ask you when it happens.</li>
+        <li><strong>No guarantees.</strong> The apps can limit or ban accounts, and we can't promise they won't.</li>
+        <li><strong>You can switch this off any time.</strong> There's a button on this page. Your number and any unused codes are erased straight away.</li>
+      </ol>
+
+      <div class="safety">
+        <strong>Stay safe:</strong> only type a code here when <span class="biz"></span> has told you one is coming.
+        Never give a code to anyone who contacts you by message or phone.
+      </div>
+
+      <form id="consent-form" novalidate>
+        <label>Your full name (this works as your signature)
+          <input id="f-name" autocomplete="name" required>
+        </label>
+        <label>Your mobile number
+          <input id="f-phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="04xx xxx xxx" required>
+        </label>
+        <fieldset>
+          <legend>What kind of phone is it?</legend>
+          <label class="opt"><input type="radio" name="os" value="android"> Android</label>
+          <label class="opt"><input type="radio" name="os" value="iphone"> iPhone</label>
+          <label class="opt"><input type="radio" name="os" value="other"> Not sure / other</label>
+        </fieldset>
+        <label class="agree"><input type="checkbox" id="f-agree"> I have read the above and I agree.</label>
+        <p class="error" id="consent-error" role="alert"></p>
+        <button class="primary" type="submit" id="consent-submit">I agree</button>
+      </form>
+    </section>
+
+    <section id="active" class="card" hidden>
+      <h1>You're all set, <span id="a-name"></span></h1>
+      <p class="lead">There's nothing for you to do right now. If <span class="biz"></span> needs a code,
+        it will show up on this page, so keep this link handy.</p>
+
+      <div id="requests"></div>
+
+      <p class="safety" id="active-safety">Only type a code here if it's one you were just expecting from <span class="biz"></span>.
+        Never share a code with anyone else.</p>
+
+      <hr>
+      <h2>Want to stop?</h2>
+      <p>This switches everything off and erases your number and any waiting codes. Your accounts stay yours.</p>
+      <button class="danger" id="revoke-btn">Switch off access</button>
+      <div id="revoke-confirm" hidden>
+        <p><strong>Switch off access for good?</strong> To start again you'd need a new link.</p>
+        <button class="danger" id="revoke-yes">Yes, switch it off</button>
+        <button class="plain" id="revoke-no">No, keep it on</button>
+      </div>
+      <p class="error" id="active-error" role="alert"></p>
+    </section>
+
+    <section id="revoked" class="card" hidden>
+      <h1>Access is switched off</h1>
+      <p>Your mobile number and any waiting codes have been erased. Nothing more will be asked of you.
+        Your accounts are still yours. If you change your mind, ask <span class="contact"></span> for a new link.</p>
+    </section>
+
+    <section id="done" class="card" hidden>
+      <h1>Thank you</h1>
+      <p>You're all set. Keep this link, because a code request may show up here.</p>
+      <button class="primary" id="done-continue">Continue</button>
+    </section>
+  </main>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

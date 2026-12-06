@@ -1397,6 +1397,13 @@ updateInstall.addEventListener('click', async () => {
 });
 
 
+// Copy and say so inside the open panel (the main status bar is hidden behind it).
+async function copyTo(elId, text, okMsg) {
+  const el = document.getElementById(elId);
+  try { await navigator.clipboard.writeText(text); el.textContent = okMsg; }
+  catch (e) { el.textContent = "Couldn't copy automatically - select the text and press Ctrl+C."; }
+}
+
 // --- My Computers: control every Trickster signed in to this account ---
 const devicesModal = document.getElementById('devices-modal');
 let devicesTimer = null;
@@ -1504,7 +1511,7 @@ document.getElementById('devices-close').addEventListener('click', () => {
 document.getElementById('devices-recheck').addEventListener('click', refreshDevices);
 document.getElementById('devices-copy-sql').addEventListener('click', async () => {
   if (!devicesSql) devicesSql = (await window.pywebview.api.devices_setup_sql()).sql;
-  copyText(devicesSql, 'Setup code copied. Now paste it into the Supabase SQL Editor and press Run.');
+  copyTo('devices-message', devicesSql, 'Setup code copied. Now paste it into the Supabase SQL Editor and press Run.');
 });
 document.getElementById('devices-open-supabase').addEventListener('click', () => {
   window.pywebview.api.devices_open_supabase();
@@ -1533,3 +1540,139 @@ document.getElementById('devices-run-btn').addEventListener('click', () =>
     document.getElementById('devices-url').value,
     parseInt(document.getElementById('devices-seconds').value, 10) || 30,
     document.getElementById('devices-scroll').checked)));
+
+
+// --- Clients: consent, phone numbers and one-time verification codes ---
+const clientsModal = document.getElementById('clients-modal');
+let clientsTimer = null;
+let clientsSql = '';
+let shownCode = '';
+
+function renderClients(st) {
+  const setup = document.getElementById('clients-setup');
+  const main = document.getElementById('clients-main');
+  const msg = document.getElementById('clients-message');
+  if (!st.ok) { setup.hidden = true; main.hidden = true; msg.textContent = st.message || ''; return; }
+  msg.textContent = '';
+  if (st.needs_setup) { setup.hidden = false; main.hidden = true; return; }
+  setup.hidden = true; main.hidden = false;
+  document.getElementById('clients-site-row').hidden = !!st.site_url;
+
+  const list = document.getElementById('clients-list');
+  list.innerHTML = '';
+  if (!st.clients.length) list.textContent = 'No clients yet. Add one above, then send them their link.';
+  st.clients.forEach(c => {
+    const card = document.createElement('div');
+    card.style.cssText = 'padding:10px 12px;border:1px solid var(--border);border-radius:8px;display:flex;flex-direction:column;gap:6px;';
+    const badge = {invited: 'waiting for them to accept', active: 'active', revoked: 'switched off'}[c.status] || c.status;
+    const head = document.createElement('div');
+    head.innerHTML = '<strong>' + esc(c.name) + '</strong> <span style="opacity:.7">- ' + esc(badge) +
+      (c.phone ? ' - ' + esc(c.phone) + (c.phone_os ? ' (' + esc(c.phone_os) + ')' : '') : '') + '</span>';
+    card.appendChild(head);
+
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;';
+    const mk = (label, fn, cls) => {
+      const b = document.createElement('button');
+      b.className = 'btn ' + (cls || 'btn-ghost'); b.style.padding = '4px 10px'; b.textContent = label;
+      b.addEventListener('click', fn); row.appendChild(b); return b;
+    };
+    if (c.status !== 'revoked') mk('Copy client link', () => copyTo('clients-message', c.link, 'Link copied. Send it to ' + c.name + '.'));
+    if (c.phone) mk('Copy number', () => copyTo('clients-message', c.phone, 'Number copied.'));
+    if (c.status === 'active') {
+      mk('Get TikTok code', () => clientsRequest(c.id, 'tiktok'), 'btn-primary');
+      mk('Get Instagram code', () => clientsRequest(c.id, 'instagram'), 'btn-primary');
+    }
+    if (c.status === 'active') mk('Switch off', async () => {
+      if (!confirm('Switch off access for ' + c.name + '? Their number and any waiting codes are erased.')) return;
+      await window.pywebview.api.clients_revoke(c.id); await refreshClients();
+    });
+    mk('Delete', async () => {
+      if (!confirm('Delete ' + c.name + ' from your list?')) return;
+      await window.pywebview.api.clients_delete(c.id); await refreshClients();
+    });
+    card.appendChild(row);
+
+    c.requests.forEach(r => {
+      const line = document.createElement('div');
+      line.style.cssText = 'padding:6px 8px;background:rgba(45,212,191,.08);border-radius:6px;';
+      const plat = r.platform === 'tiktok' ? 'TikTok' : 'Instagram';
+      if (r.status === 'waiting') {
+        line.textContent = plat + ' code: waiting for ' + c.name + ' to type it in their link...';
+      } else {
+        line.append(plat + ' code has arrived. ');
+        const show = document.createElement('button');
+        show.className = 'btn btn-primary'; show.style.padding = '2px 10px'; show.textContent = 'Show code';
+        show.addEventListener('click', async () => {
+          const res = await window.pywebview.api.clients_take(r.id);
+          if (!res.ok) { document.getElementById('clients-message').textContent = res.message; await refreshClients(); return; }
+          shownCode = res.code;
+          document.getElementById('clients-code-label').textContent = plat + ' code for ' + c.name + ':';
+          document.getElementById('clients-code').textContent = res.code;
+          document.getElementById('clients-code-box').hidden = false;
+          await refreshClients();
+        });
+        line.appendChild(show);
+      }
+      card.appendChild(line);
+    });
+    list.appendChild(card);
+  });
+
+  const nice = {requested: 'asked for a code', received: 'code arrived', used: 'code shown to staff',
+                expired: 'code expired unused', cancelled: 'request cancelled', consented: 'accepted the terms',
+                revoked: 'switched access off'};
+  const au = document.getElementById('clients-audit');
+  au.innerHTML = st.audit.length ? st.audit.map(a =>
+    '<div>' + esc(new Date(a.when).toLocaleString()) + ' - ' + esc(a.client) +
+    (a.platform ? ' (' + esc(a.platform) + ')' : '') + ': ' + esc(nice[a.action] || a.action) + '</div>').join('') : 'Nothing yet.';
+}
+
+async function refreshClients() {
+  try { renderClients(await window.pywebview.api.clients_status()); }
+  catch (e) { document.getElementById('clients-message').textContent = String(e); }
+}
+
+async function clientsRequest(id, platform) {
+  const res = await window.pywebview.api.clients_request(id, platform);
+  document.getElementById('clients-message').textContent = res.ok ? '' : (res.message || '');
+  await refreshClients();
+}
+
+document.getElementById('nav-clients').addEventListener('click', async (e) => {
+  e.preventDefault();
+  clientsModal.hidden = false;
+  document.getElementById('clients-message').textContent = 'Loading...';
+  await refreshClients();
+  if (clientsTimer) clearInterval(clientsTimer);
+  clientsTimer = setInterval(refreshClients, 4000);
+});
+document.getElementById('clients-close').addEventListener('click', () => {
+  clientsModal.hidden = true;
+  if (clientsTimer) clearInterval(clientsTimer);
+  clientsTimer = null;
+  shownCode = '';
+  document.getElementById('clients-code').textContent = '';
+  document.getElementById('clients-code-box').hidden = true;
+});
+document.getElementById('clients-recheck').addEventListener('click', refreshClients);
+document.getElementById('clients-copy-sql').addEventListener('click', async () => {
+  if (!clientsSql) clientsSql = (await window.pywebview.api.clients_setup_sql()).sql;
+  copyTo('clients-message', clientsSql, 'Setup code copied. Now paste it into the Supabase SQL Editor and press Run.');
+});
+document.getElementById('clients-open-supabase').addEventListener('click', () => window.pywebview.api.devices_open_supabase());
+document.getElementById('clients-code-copy').addEventListener('click', () => copyTo('clients-message', shownCode, 'Code copied.'));
+document.getElementById('clients-add').addEventListener('click', async () => {
+  const res = await window.pywebview.api.clients_add(
+    document.getElementById('clients-name').value, document.getElementById('clients-email').value);
+  if (!res.ok) { document.getElementById('clients-message').textContent = res.message; return; }
+  document.getElementById('clients-name').value = ''; document.getElementById('clients-email').value = '';
+  copyTo('clients-message', res.link, 'Client added and their link is copied. Send it to them.');
+  await refreshClients();
+});
+
+document.getElementById('clients-site-save').addEventListener('click', async () => {
+  const res = await window.pywebview.api.clients_set_site(document.getElementById('clients-site').value);
+  document.getElementById('clients-message').textContent = res.ok ? 'Saved.' : res.message;
+  if (res.ok) await refreshClients();
+});

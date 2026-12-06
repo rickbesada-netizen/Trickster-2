@@ -1,0 +1,139 @@
+(function () {
+  "use strict";
+  var C = window.CLIENT_PAGE;
+  var token = new URLSearchParams(location.search).get("t") || "";
+  var pollTimer = null;
+  var $ = function (id) { return document.getElementById(id); };
+  var platformName = { tiktok: "TikTok", instagram: "Instagram" };
+
+  function rpc(fn, body) {
+    return fetch(C.supabaseUrl + "/rest/v1/rpc/" + fn, {
+      method: "POST",
+      headers: { apikey: C.supabaseKey, Authorization: "Bearer " + C.supabaseKey, "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    }).then(function (r) {
+      if (!r.ok) { throw new Error("Request failed (" + r.status + ")"); }
+      return r.json();
+    });
+  }
+
+  function show(id) {
+    ["loading", "invalid", "consent", "active", "revoked", "done"].forEach(function (s) { $(s).hidden = (s !== id); });
+  }
+
+  function fillText(cls, value) {
+    Array.prototype.forEach.call(document.getElementsByClassName(cls), function (el) { el.textContent = value; });
+  }
+
+  // ---- active page: code requests, updated in place so typing is never interrupted ----
+  function renderRequests(list) {
+    var box = $("requests");
+    var wanted = {};
+    list.forEach(function (r) { wanted[r.id] = r; });
+    Array.prototype.slice.call(box.children).forEach(function (el) {
+      if (!wanted[el.dataset.id]) { box.removeChild(el); }
+    });
+    list.forEach(function (r) {
+      if (box.querySelector('[data-id="' + r.id + '"]')) { return; }
+      var card = document.createElement("div");
+      card.className = "req";
+      card.dataset.id = r.id;
+      var title = document.createElement("strong");
+      title.textContent = (platformName[r.platform] || "The app") + " just sent you a code";
+      var hint = document.createElement("span");
+      hint.textContent = "Type the numbers from the text message here:";
+      var input = document.createElement("input");
+      input.setAttribute("inputmode", "numeric");
+      input.setAttribute("autocomplete", "one-time-code");
+      input.setAttribute("aria-label", "Verification code");
+      input.maxLength = 12;
+      var msg = document.createElement("p");
+      msg.className = "error";
+      msg.setAttribute("role", "alert");
+      var send = document.createElement("button");
+      send.className = "primary";
+      send.textContent = "Send code";
+      send.addEventListener("click", function () {
+        msg.textContent = "";
+        if (input.value.replace(/\s/g, "").length < 3) { msg.textContent = "Type the code from the text message."; return; }
+        send.disabled = true;
+        rpc("client_submit_code", { p_token: token, p_request: r.id, p_code: input.value }).then(function (res) {
+          if (res.ok) {
+            card.textContent = "";
+            var thanks = document.createElement("strong");
+            thanks.textContent = "Thanks, that's been sent. You don't need to do anything else.";
+            card.appendChild(thanks);
+          } else {
+            msg.textContent = res.message || "That didn't work. Please try again.";
+            send.disabled = false;
+          }
+        }).catch(function () { msg.textContent = "No connection. Please try again."; send.disabled = false; });
+      });
+      card.appendChild(title); card.appendChild(hint); card.appendChild(input); card.appendChild(msg); card.appendChild(send);
+      box.appendChild(card);
+    });
+  }
+
+  function load(first) {
+    return rpc("client_info", { p_token: token }).then(function (info) {
+      if (!info.found) { stopPoll(); show("invalid"); return; }
+      var cap = C.businessName.charAt(0).toUpperCase() + C.businessName.slice(1);
+      fillText("biz", C.businessName);
+      fillText("biz-cap", cap);
+      fillText("contact", C.contact);
+      $("who").textContent = cap;
+      if (info.status === "invited") {
+        $("c-name").textContent = info.name;
+        if (first) { $("f-name").value = ""; }
+        show("consent");
+      } else if (info.status === "active") {
+        $("a-name").textContent = info.name;
+        renderRequests(info.requests || []);
+        show("active");
+        startPoll();
+      } else {
+        stopPoll(); show("revoked");
+      }
+    });
+  }
+
+  function startPoll() {
+    if (pollTimer) { return; }
+    pollTimer = setInterval(function () { load(false).catch(function () {}); }, 4000);
+  }
+  function stopPoll() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
+
+  // ---- consent form ----
+  $("consent-form").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var err = $("consent-error");
+    err.textContent = "";
+    var os = document.querySelector('input[name="os"]:checked');
+    if ($("f-name").value.trim().length < 2) { err.textContent = "Please type your full name."; return; }
+    if ($("f-phone").value.replace(/[^0-9+]/g, "").length < 8) { err.textContent = "Please enter your mobile number."; return; }
+    if (!os) { err.textContent = "Please choose the kind of phone."; return; }
+    if (!$("f-agree").checked) { err.textContent = "Please tick the box to agree."; return; }
+    $("consent-submit").disabled = true;
+    rpc("client_consent", {
+      p_token: token, p_name: $("f-name").value, p_phone: $("f-phone").value, p_os: os.value, p_version: C.consentVersion
+    }).then(function (res) {
+      if (res.ok) { show("done"); }
+      else { err.textContent = res.message || "That didn't work. Please try again."; $("consent-submit").disabled = false; }
+    }).catch(function () { err.textContent = "No connection. Please try again."; $("consent-submit").disabled = false; });
+  });
+  $("done-continue").addEventListener("click", function () { load(false).catch(function () { show("invalid"); }); });
+
+  // ---- switching off ----
+  $("revoke-btn").addEventListener("click", function () { $("revoke-btn").hidden = true; $("revoke-confirm").hidden = false; });
+  $("revoke-no").addEventListener("click", function () { $("revoke-btn").hidden = false; $("revoke-confirm").hidden = true; });
+  $("revoke-yes").addEventListener("click", function () {
+    $("revoke-yes").disabled = true;
+    rpc("client_revoke", { p_token: token }).then(function (res) {
+      if (res.ok) { stopPoll(); show("revoked"); }
+      else { $("active-error").textContent = res.message || "That didn't work."; $("revoke-yes").disabled = false; }
+    }).catch(function () { $("active-error").textContent = "No connection. Please try again."; $("revoke-yes").disabled = false; });
+  });
+
+  if (!token || token.length < 20) { show("invalid"); return; }
+  load(true).catch(function () { show("invalid"); });
+})();

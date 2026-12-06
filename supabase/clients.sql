@@ -1,0 +1,199 @@
+-- Trickster clients: consent, phone numbers and verification codes for accounts you manage.
+-- Run once in Supabase -> SQL Editor -> New query -> paste -> Run.
+
+create table if not exists managed_clients (
+  id uuid primary key default gen_random_uuid(),
+  org_id uuid not null references organizations(id) on delete cascade,
+  name text not null,
+  email text,
+  phone text,
+  phone_os text check (phone_os in ('android', 'iphone', 'other')),
+  token text not null unique
+    default replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', ''),
+  status text not null default 'invited' check (status in ('invited', 'active', 'revoked')),
+  consent_name text,
+  consent_at timestamptz,
+  consent_version text,
+  revoked_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+alter table managed_clients enable row level security;
+drop policy if exists "members manage their org's clients" on managed_clients;
+create policy "members manage their org's clients"
+  on managed_clients for all
+  using (org_id in (select org_id from memberships where user_id = auth.uid()))
+  with check (org_id in (select org_id from memberships where user_id = auth.uid()));
+
+create table if not exists code_requests (
+  id uuid primary key default gen_random_uuid(),
+  org_id uuid not null references organizations(id) on delete cascade,
+  client_id uuid not null references managed_clients(id) on delete cascade,
+  platform text not null check (platform in ('tiktok', 'instagram')),
+  requested_by uuid default auth.uid(),
+  status text not null default 'waiting'
+    check (status in ('waiting', 'received', 'used', 'expired', 'cancelled')),
+  code text,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null default now() + interval '15 minutes',
+  received_at timestamptz,
+  used_at timestamptz
+);
+
+create index if not exists code_requests_idx on code_requests (client_id, status);
+
+alter table code_requests enable row level security;
+drop policy if exists "members manage their org's code requests" on code_requests;
+create policy "members manage their org's code requests"
+  on code_requests for all
+  using (org_id in (select org_id from memberships where user_id = auth.uid()))
+  with check (org_id in (select org_id from memberships where user_id = auth.uid()));
+
+-- A log of who asked for what, and when. Never contains a code.
+create table if not exists code_audit (
+  id bigint generated always as identity primary key,
+  org_id uuid not null,
+  client_id uuid,
+  platform text,
+  action text not null,
+  actor uuid,
+  at timestamptz not null default now()
+);
+
+alter table code_audit enable row level security;
+drop policy if exists "members read their org's audit log" on code_audit;
+create policy "members read their org's audit log"
+  on code_audit for select
+  using (org_id in (select org_id from memberships where user_id = auth.uid()));
+
+create or replace function audit_code_request() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if tg_op = 'INSERT' then
+    insert into code_audit (org_id, client_id, platform, action, actor)
+    values (new.org_id, new.client_id, new.platform, 'requested', auth.uid());
+  elsif new.status is distinct from old.status then
+    insert into code_audit (org_id, client_id, platform, action, actor)
+    values (new.org_id, new.client_id, new.platform, new.status, auth.uid());
+  end if;
+  return null;
+end;
+$$;
+drop trigger if exists code_requests_audit on code_requests;
+create trigger code_requests_audit after insert or update on code_requests
+  for each row execute function audit_code_request();
+
+-- Codes that nobody picked up are erased after 15 minutes.
+create or replace function tidy_code_requests() returns void
+language sql security definer set search_path = public as $$
+  update code_requests set status = 'expired', code = null
+   where status in ('waiting', 'received') and expires_at < now();
+$$;
+
+-- Shows a code to staff exactly once, then erases it.
+create or replace function take_code(p_request uuid) returns text
+language plpgsql as $$
+declare v text;
+begin
+  select code into v from code_requests where id = p_request and status = 'received' for update;
+  if v is null then
+    return null;
+  end if;
+  update code_requests set status = 'used', used_at = now(), code = null where id = p_request;
+  return v;
+end;
+$$;
+
+-- What the client's own page can do. They only ever hold their private link (the token).
+create or replace function client_info(p_token text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare c managed_clients;
+begin
+  perform tidy_code_requests();
+  select * into c from managed_clients where token = p_token;
+  if not found then
+    return jsonb_build_object('found', false);
+  end if;
+  return jsonb_build_object(
+    'found', true, 'name', c.name, 'status', c.status, 'consent_version', c.consent_version,
+    'requests', coalesce((
+      select jsonb_agg(jsonb_build_object('id', r.id, 'platform', r.platform, 'expires_at', r.expires_at)
+                       order by r.created_at)
+        from code_requests r where r.client_id = c.id and r.status = 'waiting'), '[]'::jsonb));
+end;
+$$;
+
+create or replace function client_consent(p_token text, p_name text, p_phone text, p_os text, p_version text)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare c managed_clients; v_phone text;
+begin
+  select * into c from managed_clients where token = p_token for update;
+  if not found then
+    return jsonb_build_object('ok', false, 'message', 'This link is not valid.');
+  end if;
+  if c.status <> 'invited' then
+    return jsonb_build_object('ok', false, 'message', 'This link has already been used.');
+  end if;
+  if length(trim(coalesce(p_name, ''))) < 2 then
+    return jsonb_build_object('ok', false, 'message', 'Please type your full name.');
+  end if;
+  v_phone := regexp_replace(coalesce(p_phone, ''), '[^0-9+]', '', 'g');
+  if length(v_phone) < 8 then
+    return jsonb_build_object('ok', false, 'message', 'Please enter a valid mobile number.');
+  end if;
+  update managed_clients
+     set status = 'active', phone = v_phone,
+         phone_os = case when p_os in ('android', 'iphone') then p_os else 'other' end,
+         consent_name = trim(p_name), consent_at = now(), consent_version = p_version
+   where id = c.id;
+  insert into code_audit (org_id, client_id, action) values (c.org_id, c.id, 'consented');
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+create or replace function client_submit_code(p_token text, p_request uuid, p_code text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare c managed_clients; v_code text;
+begin
+  select * into c from managed_clients where token = p_token;
+  if not found or c.status <> 'active' then
+    return jsonb_build_object('ok', false, 'message', 'This link is not active.');
+  end if;
+  v_code := regexp_replace(coalesce(p_code, ''), '\s', '', 'g');
+  if v_code !~ '^[0-9A-Za-z-]{3,12}$' then
+    return jsonb_build_object('ok', false, 'message', 'That does not look like a code.');
+  end if;
+  update code_requests set code = v_code, status = 'received', received_at = now()
+   where id = p_request and client_id = c.id and status = 'waiting' and expires_at > now();
+  if not found then
+    return jsonb_build_object('ok', false, 'message', 'That request has expired. Ask for a new one.');
+  end if;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+-- Switching everything off: the number and any waiting codes are erased straight away.
+create or replace function client_revoke(p_token text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare c managed_clients;
+begin
+  update managed_clients set status = 'revoked', revoked_at = now(), phone = null
+   where token = p_token and status in ('invited', 'active')
+  returning * into c;
+  if not found then
+    return jsonb_build_object('ok', false, 'message', 'This link is not active.');
+  end if;
+  update code_requests set status = 'cancelled', code = null
+   where client_id = c.id and status in ('waiting', 'received');
+  insert into code_audit (org_id, client_id, action) values (c.org_id, c.id, 'revoked');
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+grant execute on function client_info(text) to anon, authenticated;
+grant execute on function client_consent(text, text, text, text, text) to anon, authenticated;
+grant execute on function client_submit_code(text, uuid, text) to anon, authenticated;
+grant execute on function client_revoke(text) to anon, authenticated;
+grant execute on function tidy_code_requests() to authenticated;
+grant execute on function take_code(uuid) to authenticated;

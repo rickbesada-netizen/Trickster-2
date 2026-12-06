@@ -38,6 +38,7 @@ import app_api
 import plan_runner
 import fleet_scheduler
 import device_agent
+import clients_hub
 import generate_profiles as generate_profiles_module
 import launcher
 import extension_policy
@@ -1576,6 +1577,63 @@ class Api:
             return {"ok": True}
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "message": str(e)}
+
+    # --- Managed clients (see clients_hub.py) ---
+
+    def _hub(self):
+        if not self.cloud.is_signed_in():
+            raise RuntimeError("Sign in to your account first (Cloud Sync, bottom left).")
+        store = clients_hub.CloudClientsStore(self.cloud)
+        return clients_hub.ClientsHub(store, self._clients_site_url())
+
+    def _clients_site_url(self):
+        try:
+            import json
+            return json.loads((WRITABLE_DIR / "clients_site.json").read_text()).get("url") or clients_hub.CLIENT_SITE_URL
+        except (OSError, ValueError):
+            return clients_hub.CLIENT_SITE_URL
+
+    def clients_set_site(self, url):
+        import json
+        url = (url or "").strip().rstrip("/")
+        if not url.startswith("https://") or "." not in url or " " in url:
+            return {"ok": False, "message": "Paste the whole address, starting with https://"}
+        (WRITABLE_DIR / "clients_site.json").write_text(json.dumps({"url": url}))
+        return {"ok": True}
+
+    def clients_status(self):
+        try:
+            hub = self._hub()
+            if not hub.store.tables_ready():
+                return {"ok": True, "needs_setup": True}
+            return {"ok": True, "needs_setup": False, "site_url": "" if "REPLACE-ME" in hub.site_url else hub.site_url,
+                    **hub.status()}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "message": str(e)}
+
+    def clients_setup_sql(self):
+        return {"sql": clients_hub.SETUP_SQL}
+
+    def _clients_do(self, fn):
+        try:
+            return {"ok": True, **(fn(self._hub()) or {})}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "message": str(e)}
+
+    def clients_add(self, name, email=""):
+        return self._clients_do(lambda h: h.add_client(name, email))
+
+    def clients_request(self, client_id, platform):
+        return self._clients_do(lambda h: h.request_code(client_id, platform))
+
+    def clients_take(self, request_id):
+        return self._clients_do(lambda h: {"code": h.take_code(request_id)})
+
+    def clients_revoke(self, client_id):
+        return self._clients_do(lambda h: h.revoke(client_id))
+
+    def clients_delete(self, client_id):
+        return self._clients_do(lambda h: h.delete(client_id))
 
     def devices_setup_sql(self):
         return {"sql": device_agent.SETUP_SQL}

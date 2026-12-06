@@ -55,6 +55,7 @@
         <a class="nav-item" id="nav-plan" href="#">Timed Plan</a>
         <a class="nav-item" id="nav-fleet" href="#">Fleet Schedule</a>
         <a class="nav-item" id="nav-devices" href="#">My Computers</a>
+        <a class="nav-item" id="nav-clients" href="#">Clients</a>
       </div>
       <div class="nav-section">
         <div class="nav-label">Groups</div>
@@ -577,6 +578,53 @@
       <p class="modal-sub" id="devices-message"></p>
       <div class="modal-actions">
         <button class="btn btn-ghost" id="devices-close">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Clients: people whose accounts you manage for them, and their verification codes -->
+  <div class="modal-overlay" id="clients-modal" hidden>
+    <div class="modal modal-wide" role="dialog" aria-labelledby="clients-modal-title" style="width:720px;">
+      <h2 id="clients-modal-title">Clients</h2>
+      <p class="modal-sub">People whose social accounts you manage. Send each client their private link:
+        they accept the terms, give their mobile number, and can switch everything off at any time.
+        When you sign up or log in for them, press <em>Get code</em> and they type the text message
+        they received into their link. The code appears here once, then it is erased.</p>
+
+      <div id="clients-setup" hidden>
+        <p class="modal-sub"><strong>One-time setup (about 1 minute).</strong>
+          1) Click <em>Copy setup code</em>. 2) Click <em>Open Supabase</em>, then <em>SQL Editor</em>
+          &rarr; <em>New query</em>. 3) Paste, press <em>Run</em>. 4) Come back and click <em>Check again</em>.</p>
+        <div class="modal-actions" style="justify-content:flex-start;">
+          <button class="btn btn-primary" id="clients-copy-sql">Copy setup code</button>
+          <button class="btn btn-ghost" id="clients-open-supabase">Open Supabase</button>
+          <button class="btn btn-ghost" id="clients-recheck">Check again</button>
+        </div>
+      </div>
+
+      <div id="clients-main" hidden>
+        <div id="clients-site-row" class="modal-actions" style="justify-content:flex-start;margin-top:0;" hidden>
+          <input id="clients-site" placeholder="Paste your client page address (https://...)" style="flex:1;" autocomplete="off" />
+          <button class="btn btn-primary" id="clients-site-save">Save address</button>
+        </div>
+        <div class="modal-actions" style="justify-content:flex-start;margin-top:0;">
+          <input id="clients-name" placeholder="Client name" style="flex:1;" maxlength="80" autocomplete="off" />
+          <input id="clients-email" placeholder="Email (optional)" style="flex:1;" maxlength="120" autocomplete="off" />
+          <button class="btn btn-primary" id="clients-add">Add client</button>
+        </div>
+        <div id="clients-code-box" hidden style="margin:10px 0;padding:12px;border:1px solid var(--border);border-radius:8px;">
+          <div class="modal-sub" id="clients-code-label"></div>
+          <div id="clients-code" style="font-size:28px;letter-spacing:4px;font-family:monospace;"></div>
+          <button class="btn btn-ghost" id="clients-code-copy">Copy code</button>
+          <span class="modal-sub"> It is erased from the cloud as soon as it is shown.</span>
+        </div>
+        <div id="clients-list" style="display:flex;flex-direction:column;gap:8px;margin:10px 0;"></div>
+        <div class="nav-label" style="margin-top:8px;">Recent activity</div>
+        <div id="clients-audit" class="modal-sub"></div>
+      </div>
+      <p class="modal-sub" id="clients-message"></p>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="clients-close">Close</button>
       </div>
     </div>
   </div>
