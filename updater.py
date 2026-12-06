@@ -112,22 +112,37 @@ try {
       throw "Trickster did not exit within 120 seconds; update cancelled"
     }
   }
-  # If a second Trickster instance is running, do not race the installer
-  # against it or forcibly close it. Ask the user to close it and retry.
+  # The packaged app can leave a short-lived second Trickster.exe (its launcher)
+  # for a moment after the main window closes. Give it up to 60 seconds to go
+  # away on its own. Never force-close anything: if something really is still
+  # running (a second window, say), stop and say so.
   $target = [IO.Path]::GetFullPath($InstalledExe)
-  $other = Get-CimInstance Win32_Process -Filter "name = 'Trickster.exe'" |
-    Where-Object { $_.ExecutablePath -and
-      [string]::Equals([IO.Path]::GetFullPath($_.ExecutablePath), $target,
-        [StringComparison]::OrdinalIgnoreCase) }
-  if ($other) {
+  $other = $null
+  for ($i = 0; $i -lt 60; $i++) {
+    $other = @(Get-CimInstance Win32_Process -Filter "name = 'Trickster.exe'" |
+      Where-Object { $_.ExecutablePath -and
+        [string]::Equals([IO.Path]::GetFullPath($_.ExecutablePath), $target,
+          [StringComparison]::OrdinalIgnoreCase) })
+    if ($other.Count -eq 0) { break }
+    if ($i -eq 0) { Write-UpdateLog ("Waiting for other Trickster process(es): " + (($other | ForEach-Object { $_.ProcessId }) -join ',')) }
+    Start-Sleep -Seconds 1
+  }
+  if ($other.Count -gt 0) {
     throw "Another Trickster process is running; close it and retry the update"
   }
   Write-UpdateLog "Trickster exited; starting silent setup"
-  $process = Start-Process -FilePath $SetupPath -ArgumentList @(
+  $setupArgs = @(
     '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
     '/NOCLOSEAPPLICATIONS', ('/LOG=' + (Join-Path ([IO.Path]::GetTempPath()) 'trickster_setup.log'))
-  ) -PassThru -Wait
+  )
+  $process = Start-Process -FilePath $SetupPath -ArgumentList $setupArgs -PassThru -Wait
   Write-UpdateLog "Setup exited with code $($process.ExitCode)"
+  if ($process.ExitCode -ne 0) {
+    Start-Sleep -Seconds 5
+    Write-UpdateLog "Trying the installer once more"
+    $process = Start-Process -FilePath $SetupPath -ArgumentList $setupArgs -PassThru -Wait
+    Write-UpdateLog "Setup exited with code $($process.ExitCode)"
+  }
   if ($process.ExitCode -ne 0) {
     throw "Installer exited with code $($process.ExitCode)"
   }
@@ -139,6 +154,16 @@ try {
   Remove-Item -LiteralPath $SetupPath -Force -ErrorAction SilentlyContinue
 } catch {
   Write-UpdateLog "UPDATE FAILED: $($_.Exception.Message)"
+  # Never leave the person with nothing: reopen the current Trickster and say what happened.
+  try { if (Test-Path -LiteralPath $InstalledExe) { Start-Process -FilePath $InstalledExe } } catch {}
+  try {
+    Add-Type -AssemblyName System.Windows.Forms
+    [void][System.Windows.Forms.MessageBox]::Show(
+      "Trickster could not update itself this time:`n`n" + $_.Exception.Message +
+      "`n`nTrickster has been reopened on your current version. Close it fully and try Update again, " +
+      "or download the newest setup from the link Claude sent you.",
+      "Trickster update")
+  } catch {}
 }
 '''
 
@@ -175,8 +200,8 @@ def install(url, installed_exe, log=print):
         # in the same file for support.
         with open(log_path, "a", encoding="utf-8") as diagnostic:
             diagnostic.write(f"[update] {time.strftime('%Y-%m-%d %H:%M:%S')} "
-                             f"launching helper for Trickster PID {os.getpid()}\\n")
-            diagnostic.write(f"[update] setup={path} helper={helper}\\n")
+                             f"launching helper for Trickster PID {os.getpid()}\n")
+            diagnostic.write(f"[update] setup={path} helper={helper}\n")
         # CREATE_NO_WINDOW is sufficient; do not combine conflicting Windows
         # DETACHED_PROCESS / CREATE_NEW_PROCESS_GROUP creation flags.
         with open(log_path, "ab", buffering=0) as diagnostic:
