@@ -191,9 +191,48 @@ begin
 end;
 $$;
 
+-- iPhone Shortcut: the client's phone sends a text message here. Anything that is not from TikTok or
+-- Instagram is thrown away unread. Otherwise the code is pulled out and given to the request that is
+-- waiting right now. The message itself is never stored.
+create or replace function client_forward_text(p_token text, p_text text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare c managed_clients; v_low text; v_platform text; v_code text; v_id uuid;
+begin
+  select * into c from managed_clients where token = p_token;
+  if not found or c.status <> 'active' then
+    return jsonb_build_object('ok', false, 'message', 'This link is not active.');
+  end if;
+  v_low := lower(left(coalesce(p_text, ''), 1000));
+  if v_low like '%tiktok%' then v_platform := 'tiktok';
+  elsif v_low like '%instagram%' then v_platform := 'instagram';
+  else
+    return jsonb_build_object('ok', true, 'sent', false);
+  end if;
+  perform tidy_code_requests();
+  select id into v_id from code_requests
+   where client_id = c.id and platform = v_platform and status = 'waiting' and expires_at > now()
+   order by created_at desc limit 1 for update;
+  if v_id is null then
+    return jsonb_build_object('ok', true, 'sent', false);
+  end if;
+  v_code := coalesce(
+    substring(v_low from '(?:^|\D)(\d{3}[ -]?\d{3})\s+is your'),
+    substring(v_low from 'code[^0-9]{0,25}(\d{3}[ -]?\d{3}|\d{4,8})(?:\D|$)'),
+    substring(v_low from '(?:use|enter)\s+(\d{4,8})(?:\D|$)'),
+    substring(v_low from '(?:^|[^0-9.])(\d{4,8})(?:[^0-9.]|$)'));
+  if v_code is null then
+    return jsonb_build_object('ok', true, 'sent', false);
+  end if;
+  v_code := regexp_replace(v_code, '[ -]', '', 'g');
+  update code_requests set code = v_code, status = 'received', received_at = now() where id = v_id;
+  return jsonb_build_object('ok', true, 'sent', true);
+end;
+$$;
+
 grant execute on function client_info(text) to anon, authenticated;
 grant execute on function client_consent(text, text, text, text, text) to anon, authenticated;
 grant execute on function client_submit_code(text, uuid, text) to anon, authenticated;
 grant execute on function client_revoke(text) to anon, authenticated;
+grant execute on function client_forward_text(text, text) to anon, authenticated;
 grant execute on function tidy_code_requests() to authenticated;
 grant execute on function take_code(uuid) to authenticated;

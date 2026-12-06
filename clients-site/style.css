@@ -51,3 +51,5 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 24px 0 0; }
 .btn { display: inline-block; background: var(--accent); color: var(--accent-text); text-decoration: none;
   font-weight: 600; padding: 10px 14px; border-radius: 10px; margin: 4px 0; }
 .small { display: block; color: var(--muted); font-size: .9rem; margin-top: 4px; }
+.copyrow { display: flex; gap: 8px; margin-top: 6px; align-items: center; }
+.copyrow input { flex: 1; min-width: 0; font-size: 13px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: inherit; }

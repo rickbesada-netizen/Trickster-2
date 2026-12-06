@@ -106,6 +106,7 @@ class HubTests(unittest.TestCase):
     def test_sql_file_matches(self):
         sql = (Path(__file__).resolve().parent.parent / "supabase" / "clients.sql").read_text()
         self.assertEqual(sql, clients_hub.SETUP_SQL)
+        self.assertIn('client_forward_text', sql)
 
 
 if __name__ == "__main__":

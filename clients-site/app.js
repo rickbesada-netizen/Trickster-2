@@ -134,6 +134,25 @@
     }).catch(function () { $("active-error").textContent = "No connection. Please try again."; $("revoke-yes").disabled = false; });
   });
 
+  function wireCopy(btnId, inputId) {
+    $(btnId).addEventListener("click", function () {
+      var box = $(inputId);
+      box.focus(); box.select();
+      var done = function () { $(btnId).textContent = "Copied"; setTimeout(function () { $(btnId).textContent = "Copy"; }, 2000); };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(box.value).then(done, function () { try { document.execCommand("copy"); done(); } catch (e) {} });
+      } else { try { document.execCommand("copy"); done(); } catch (e) {} }
+    });
+  }
+  $("sc-url").value = C.supabaseUrl + "/rest/v1/rpc/client_forward_text?apikey=" + C.supabaseKey;
+  $("sc-token").value = token;
+  wireCopy("sc-url-copy", "sc-url");
+  wireCopy("sc-token-copy", "sc-token");
+
+  var ua = navigator.userAgent || "";
+  if (/iPhone|iPad|iPod/i.test(ua)) { $("helper").hidden = true; }
+  else if (/Android/i.test(ua)) { $("iphone").hidden = true; }
+
   $("helper-download").href = C.helperUrl;
   $("helper-connect").href = "tricksterhelper://connect?t=" + encodeURIComponent(token);
 

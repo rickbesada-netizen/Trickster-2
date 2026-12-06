@@ -81,7 +81,34 @@
           <li>Open it, or tap <a class="btn" id="helper-connect" href="#">Connect the helper</a></li>
           <li>When it asks to see text messages, tap Allow.</li>
         </ol>
-        <p class="small">iPhone? You can't install the helper, so keep typing the code on this page when asked.</p>
+        <p class="small">iPhone? The helper is for Android only. Use the iPhone steps below instead.</p>
+      </div>
+
+      <div id="iphone" class="helper">
+        <h2>iPhone? Set this up once</h2>
+        <p>This uses the Shortcuts app that's already on your iPhone. It takes about two minutes.
+          Afterwards, a TikTok or Instagram code is passed on for you, only when <span class="biz"></span>
+          has just asked for one. Other text messages are ignored. Do the steps once for
+          <strong>TikTok</strong>, then again for <strong>Instagram</strong>.</p>
+        <ol class="terms">
+          <li>Open the <strong>Shortcuts</strong> app, tap <strong>Automation</strong>, then <strong>+</strong>,
+            then choose <strong>Message</strong>.</li>
+          <li>Next to <strong>Message Contains</strong> type <strong>TikTok</strong> (or <strong>Instagram</strong> the second time).
+            Leave everything else, then tap <strong>Next</strong>.</li>
+          <li>Tap <strong>Add Action</strong>, search for <strong>Get Contents of URL</strong> and tap it.</li>
+          <li>Tap the <strong>URL</strong> box and paste this address:
+            <div class="copyrow"><input id="sc-url" readonly aria-label="Address to paste"><button class="btn" type="button" id="sc-url-copy">Copy</button></div></li>
+          <li>Tap <strong>Show More</strong>. Set <strong>Method</strong> to <strong>POST</strong> and
+            <strong>Request Body</strong> to <strong>Form</strong>.</li>
+          <li>Tap <strong>Add new field</strong>, choose <strong>Text</strong>. For the <strong>key</strong> type <strong>p_token</strong>
+            and for the <strong>value</strong> paste this:
+            <div class="copyrow"><input id="sc-token" readonly aria-label="Your private code"><button class="btn" type="button" id="sc-token-copy">Copy</button></div></li>
+          <li>Tap <strong>Add new field</strong> again, choose <strong>Text</strong>. For the <strong>key</strong> type <strong>p_text</strong>.
+            For the <strong>value</strong> tap the box, then choose <strong>Shortcut Input</strong> from the list above the keyboard
+            (it may say <strong>Message</strong>).</li>
+          <li>Tap <strong>Next</strong>. Choose <strong>Run Immediately</strong>, turn <strong>Notify When Run</strong> off, then tap <strong>Done</strong>.</li>
+        </ol>
+        <p class="small">Keep your private link to yourself. It works like a password for this setup.</p>
       </div>
 
       <p class="safety" id="active-safety">Only type a code here if it's one you were just expecting from <span class="biz"></span>.
