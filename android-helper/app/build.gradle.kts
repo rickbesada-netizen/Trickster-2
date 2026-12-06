@@ -1,0 +1,52 @@
+import groovy.json.JsonSlurper
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+// The same cloud settings the Windows app and the Trickster phone app use.
+val cloud = JsonSlurper().parse(file("../../gui/cloud_config.json")) as Map<*, *>
+val buildNumber = (System.getenv("BUILD_NUMBER") ?: "1").toInt()
+
+android {
+    namespace = "com.trickster.helper"
+    compileSdk = 34
+
+    defaultConfig {
+        applicationId = "com.trickster.helper"
+        minSdk = 26
+        targetSdk = 34
+        versionCode = buildNumber
+        versionName = "1.0.$buildNumber"
+        buildConfigField("String", "SUPABASE_URL", "\"${cloud["supabase_url"]}\"")
+        buildConfigField("String", "SUPABASE_KEY", "\"${cloud["supabase_anon_key"]}\"")
+    }
+
+    signingConfigs {
+        create("trickster") {
+            // Same fixed key as the Trickster phone app, so new builds install over old ones.
+            storeFile = file("../../android/trickster-android.keystore")
+            storePassword = "trickster"
+            keyAlias = "trickster"
+            keyPassword = "trickster"
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("trickster")
+            isMinifyEnabled = false
+        }
+    }
+    buildFeatures { buildConfig = true }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.13.1")
+}

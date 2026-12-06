@@ -47,3 +47,7 @@ button[disabled] { opacity: .6; cursor: default; }
 .req input { letter-spacing: 3px; font-size: 1.3rem; text-align: center; }
 hr { border: 0; border-top: 1px solid var(--line); margin: 24px 0 0; }
 [hidden] { display: none !important; }
+.helper { border-top: 1px solid var(--line); margin-top: 22px; }
+.btn { display: inline-block; background: var(--accent); color: var(--accent-text); text-decoration: none;
+  font-weight: 600; padding: 10px 14px; border-radius: 10px; margin: 4px 0; }
+.small { display: block; color: var(--muted); font-size: .9rem; margin-top: 4px; }

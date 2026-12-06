@@ -134,6 +134,9 @@
     }).catch(function () { $("active-error").textContent = "No connection. Please try again."; $("revoke-yes").disabled = false; });
   });
 
+  $("helper-download").href = C.helperUrl;
+  $("helper-connect").href = "tricksterhelper://connect?t=" + encodeURIComponent(token);
+
   if (!token || token.length < 20) { show("invalid"); return; }
   load(true).catch(function () { show("invalid"); });
 })();

@@ -1598,7 +1598,7 @@ function renderClients(st) {
       line.style.cssText = 'padding:6px 8px;background:rgba(45,212,191,.08);border-radius:6px;';
       const plat = r.platform === 'tiktok' ? 'TikTok' : 'Instagram';
       if (r.status === 'waiting') {
-        line.textContent = plat + ' code: waiting for ' + c.name + ' to type it in their link...';
+        line.textContent = plat + ' code requested. Now start the ' + plat + ' sign-up or login. Waiting for the code from ' + c.name + "'s phone...";
       } else {
         line.append(plat + ' code has arrived. ');
         const show = document.createElement('button');
