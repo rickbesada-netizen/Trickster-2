@@ -16,7 +16,7 @@ erased when shown, or after 15 minutes. Every request is logged (who, which clie
 """
 from datetime import datetime, timezone
 
-PLATFORMS = ("tiktok", "instagram")
+PLATFORMS = ("tiktok", "instagram", "facebook", "youtube")
 # The client page lives here. Change it when the site moves to its own address.
 CLIENT_SITE_URL = "https://trickster-client-access.netlify.app"
 
@@ -51,7 +51,7 @@ create table if not exists code_requests (
   id uuid primary key default gen_random_uuid(),
   org_id uuid not null references organizations(id) on delete cascade,
   client_id uuid not null references managed_clients(id) on delete cascade,
-  platform text not null check (platform in ('tiktok', 'instagram')),
+  platform text not null check (platform in ('tiktok', 'instagram', 'facebook', 'youtube')),
   requested_by uuid default auth.uid(),
   status text not null default 'waiting'
     check (status in ('waiting', 'received', 'used', 'expired', 'cancelled')),
@@ -126,6 +126,33 @@ begin
 end;
 $$;
 
+-- Which apps a client has allowed. Only these can ever send you a code. Banks and money apps are never on the list.
+alter table managed_clients add column if not exists allowed_apps text[] not null default array['tiktok', 'instagram'];
+
+alter table code_requests drop constraint if exists code_requests_platform_check;
+alter table code_requests add constraint code_requests_platform_check
+  check (platform in ('tiktok', 'instagram', 'facebook', 'youtube'));
+
+create or replace function known_apps() returns text[]
+language sql immutable as $$ select array['tiktok', 'instagram', 'facebook', 'youtube'] $$;
+
+-- A code can only be requested for an app the client has allowed.
+create or replace function check_app_allowed() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare ok boolean;
+begin
+  select new.platform = any(allowed_apps) and status = 'active' into ok
+    from managed_clients where id = new.client_id;
+  if not coalesce(ok, false) then
+    raise exception 'This client has not allowed that app (or is not active).';
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists code_requests_allowed on code_requests;
+create trigger code_requests_allowed before insert on code_requests
+  for each row execute function check_app_allowed();
+
 -- What the client's own page can do. They only ever hold their private link (the token).
 create or replace function client_info(p_token text) returns jsonb
 language plpgsql security definer set search_path = public as $$
@@ -138,10 +165,35 @@ begin
   end if;
   return jsonb_build_object(
     'found', true, 'name', c.name, 'status', c.status, 'consent_version', c.consent_version,
+    'allowed_apps', to_jsonb(c.allowed_apps), 'known_apps', to_jsonb(known_apps()),
     'requests', coalesce((
       select jsonb_agg(jsonb_build_object('id', r.id, 'platform', r.platform, 'expires_at', r.expires_at)
                        order by r.created_at)
-        from code_requests r where r.client_id = c.id and r.status = 'waiting'), '[]'::jsonb));
+        from code_requests r where r.client_id = c.id and r.status = 'waiting'), '[]'::jsonb),
+    'activity', coalesce((
+      select jsonb_agg(jsonb_build_object('action', a.action, 'platform', a.platform, 'at', a.at)
+                       order by a.at desc)
+        from (select action, platform, at from code_audit
+               where client_id = c.id order by at desc limit 40) a), '[]'::jsonb));
+end;
+$$;
+
+-- The client picks which apps may send you a code.
+create or replace function client_set_apps(p_token text, p_apps text[]) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare c managed_clients; v_new text[];
+begin
+  select * into c from managed_clients where token = p_token and status in ('invited', 'active') for update;
+  if not found then
+    return jsonb_build_object('ok', false, 'message', 'This link is not active.');
+  end if;
+  select coalesce(array_agg(distinct a), '{}') into v_new
+    from unnest(coalesce(p_apps, '{}')) a where a = any(known_apps());
+  update managed_clients set allowed_apps = v_new where id = c.id;
+  update code_requests set status = 'cancelled', code = null
+   where client_id = c.id and status in ('waiting', 'received') and not (platform = any(v_new));
+  insert into code_audit (org_id, client_id, action) values (c.org_id, c.id, 'apps_changed');
+  return jsonb_build_object('ok', true, 'allowed_apps', to_jsonb(v_new));
 end;
 $$;
 
@@ -214,20 +266,25 @@ end;
 $$;
 
 -- iPhone Shortcut: the client's phone sends a text message here. Anything that is not from TikTok or
--- Instagram is thrown away unread. Otherwise the code is pulled out and given to the request that is
+-- Instagram (or another app the client allowed) is thrown away unread. Otherwise the code is pulled out and given to the request that is
 -- waiting right now. The message itself is never stored.
 create or replace function client_forward_text(p_token text, p_text text) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare c managed_clients; v_low text; v_platform text; v_code text; v_id uuid;
+declare c managed_clients; v_low text; v_platform text; v_code text; v_id uuid; v_app text;
 begin
   select * into c from managed_clients where token = p_token;
   if not found or c.status <> 'active' then
     return jsonb_build_object('ok', false, 'message', 'This link is not active.');
   end if;
   v_low := lower(left(coalesce(p_text, ''), 1000));
-  if v_low like '%tiktok%' then v_platform := 'tiktok';
-  elsif v_low like '%instagram%' then v_platform := 'instagram';
-  else
+  -- Only apps the client has allowed are ever looked for. Anything else is thrown away unread.
+  foreach v_app in array c.allowed_apps loop
+    if v_low like '%' || v_app || '%' then
+      v_platform := v_app;
+      exit;
+    end if;
+  end loop;
+  if v_platform is null then
     return jsonb_build_object('ok', true, 'sent', false);
   end if;
   perform tidy_code_requests();
@@ -256,6 +313,7 @@ grant execute on function client_consent(text, text, text, text, text) to anon, 
 grant execute on function client_submit_code(text, uuid, text) to anon, authenticated;
 grant execute on function client_revoke(text) to anon, authenticated;
 grant execute on function client_forward_text(text, text) to anon, authenticated;
+grant execute on function client_set_apps(text, text[]) to anon, authenticated;
 grant execute on function tidy_code_requests() to authenticated;
 grant execute on function take_code(uuid) to authenticated;
 """
@@ -284,6 +342,7 @@ class CloudClientsStore:
             self._c.table("managed_clients").select("id").limit(1).execute()
             self._c.table("code_requests").select("id").limit(1).execute()
             self._c.table("code_audit").select("id").limit(1).execute()
+            self._c.table("managed_clients").select("allowed_apps").limit(1).execute()
             return True
         except Exception as e:  # noqa: BLE001
             text = str(e).lower()
@@ -355,6 +414,7 @@ class ClientsHub:
                 "id": c["id"], "name": c["name"], "email": c.get("email") or "", "status": c["status"],
                 "phone": c.get("phone") or "", "phone_os": c.get("phone_os") or "",
                 "consent_at": c.get("consent_at"), "link": self.link_for(c),
+                "allowed_apps": c.get("allowed_apps") or ["tiktok", "instagram"],
                 "requests": by_client.get(c["id"], []),
             })
         audit = []
@@ -372,7 +432,7 @@ class ClientsHub:
 
     def request_code(self, client_id, platform):
         if platform not in PLATFORMS:
-            raise ValueError("Choose TikTok or Instagram.")
+            raise ValueError("Choose one of the apps in the list.")
         client = next((c for c in self.store.list_clients() if c["id"] == client_id), None)
         if client is None:
             raise ValueError("That client no longer exists.")
@@ -380,6 +440,8 @@ class ClientsHub:
             raise ValueError(
                 "This client hasn't accepted the consent terms yet." if client["status"] == "invited"
                 else "This client has switched their access off.")
+        if platform not in (client.get("allowed_apps") or ["tiktok", "instagram"]):
+            raise ValueError(f"{client['name']} hasn't allowed {platform.capitalize()}. They can tick it on their page.")
         for r in self.store.open_requests():
             if r["client_id"] == client_id and r["platform"] == platform and r["status"] == "waiting":
                 return {"id": r["id"], "already": True}

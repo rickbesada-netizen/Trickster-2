@@ -53,3 +53,6 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 24px 0 0; }
 .small { display: block; color: var(--muted); font-size: .9rem; margin-top: 4px; }
 .copyrow { display: flex; gap: 8px; margin-top: 6px; align-items: center; }
 .copyrow input { flex: 1; min-width: 0; font-size: 13px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: inherit; }
+.activity { list-style: none; padding: 0; margin: 8px 0 0; font-size: 14px; }
+.activity li { padding: 6px 0; border-top: 1px solid var(--line); }
+.activity .when { color: #6b7280; font-size: 12px; margin-right: 6px; }

@@ -6,7 +6,7 @@ import android.content.Intent
 import android.provider.Telephony
 
 /**
- * Looks at each incoming text for one thing only: a TikTok or Instagram verification code.
+ * Looks at each incoming text for one thing only: a verification code from TikTok, Instagram, Facebook or YouTube.
  * It passes the code on only if your manager has just asked for one. Everything else is ignored
  * and never stored or sent anywhere.
  */
@@ -18,7 +18,7 @@ class SmsReceiver : BroadcastReceiver() {
             .joinToString("") { it.messageBody ?: "" }
         val hit = Matcher.parse(body) ?: return
         val app = context.applicationContext
-        val label = if (hit.platform == "tiktok") "TikTok" else "Instagram"
+        val label = Matcher.label(hit.platform)
         val pending = goAsync()
         Thread {
             try {

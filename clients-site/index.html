@@ -24,15 +24,15 @@
 
     <section id="consent" class="card" hidden>
       <h1>Hi <span id="c-name"></span>, one quick thing</h1>
-      <p class="lead"><span class="biz-cap"></span> will set up and manage your TikTok and Instagram accounts for you.
+      <p class="lead"><span class="biz-cap"></span> will set up and manage your social media accounts for you (TikTok and Instagram to start, and you choose which apps are allowed).
         To do that, those apps sometimes text a verification code to your mobile number.
         Please read this and, if you're happy, agree at the bottom.</p>
 
       <h2>What you're agreeing to</h2>
       <ol class="terms">
-        <li><strong>Your number is only for codes.</strong> We use your mobile number only to receive verification codes from TikTok and Instagram when we sign up or log in on your behalf.</li>
-        <li><strong>You type the code in.</strong> When we ask for a code, you'll be asked to type the text message into this page. It takes a few seconds.</li>
-        <li><strong>Who can see it.</strong> Staff who manage your accounts can see the code you type. Nobody can see your other messages, and we never ask for your bank codes, passwords or messages.</li>
+        <li><strong>Your number is only for codes.</strong> We use your mobile number only to receive verification codes from the apps you allow when we sign up or log in on your behalf. You pick the apps on your page after you agree, and can change them any time.</li>
+        <li><strong>How a code reaches us.</strong> Either you type the code into this page when we ask, or you set up an optional helper on your phone (steps are on your page after you agree). The helper passes on only codes from the apps you allowed, and only when we have just asked for one. It ignores all your other messages.</li>
+        <li><strong>Who can see it.</strong> Staff who manage your accounts can see the code you type. Nobody can see your other messages, and we never ask for your bank codes, passwords or messages. Your page shows a log of every code request, so you can see what happened.</li>
         <li><strong>Codes aren't kept.</strong> A code is erased as soon as it's been used, or after 15 minutes. We keep a log of when a code was requested, never the code itself.</li>
         <li><strong>The accounts are yours.</strong> You can ask for the login details or take the accounts back at any time.</li>
         <li><strong>Some checks are yours to do.</strong> If TikTok or Instagram asks for a selfie or photo ID, only you can do that. We'll ask you when it happens.</li>
@@ -71,6 +71,19 @@
 
       <div id="requests"></div>
 
+      <div id="apps" class="helper">
+        <h2>Apps you allow</h2>
+        <p>Only these apps can ever send a code to <span class="biz"></span>. Untick any you don't want.</p>
+        <div id="apps-list"></div>
+        <p class="small" id="apps-msg" role="status"></p>
+      </div>
+
+      <div id="activity" class="helper">
+        <h2>What has happened</h2>
+        <p class="small">A log of every code request on your accounts. The codes themselves are never shown or kept.</p>
+        <ul id="activity-list" class="activity"></ul>
+      </div>
+
       <div id="helper" class="helper">
         <h2>Android phone? Skip the typing</h2>
         <p>Install the Trickster Helper once. After that, TikTok and Instagram codes are passed on for you,
@@ -87,13 +100,13 @@
       <div id="iphone" class="helper">
         <h2>iPhone? Set this up once</h2>
         <p>This uses the Shortcuts app that's already on your iPhone. It takes about two minutes.
-          Afterwards, a TikTok or Instagram code is passed on for you, only when <span class="biz"></span>
-          has just asked for one. Other text messages are ignored. Do the steps once for
-          <strong>TikTok</strong>, then again for <strong>Instagram</strong>.</p>
+          Afterwards, a code from an app you allowed is passed on for you, only when <span class="biz"></span>
+          has just asked for one. Other text messages are ignored. Do the steps once for each app you allowed:
+          <strong id="iphone-apps">TikTok, Instagram</strong>.</p>
         <ol class="terms">
           <li>Open the <strong>Shortcuts</strong> app, tap <strong>Automation</strong>, then <strong>+</strong>,
             then choose <strong>Message</strong>.</li>
-          <li>Next to <strong>Message Contains</strong> type <strong>TikTok</strong> (or <strong>Instagram</strong> the second time).
+          <li>Next to <strong>Message Contains</strong> type the app's name, for example <strong>TikTok</strong>. Use the next name on your list each time you repeat these steps.
             Leave everything else, then tap <strong>Next</strong>.</li>
           <li>Tap <strong>Add Action</strong>, search for <strong>Get Contents of URL</strong> and tap it.</li>
           <li>Tap the <strong>URL</strong> box and paste this address:

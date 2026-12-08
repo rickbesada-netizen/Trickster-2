@@ -4,7 +4,7 @@
   var token = new URLSearchParams(location.search).get("t") || "";
   var pollTimer = null;
   var $ = function (id) { return document.getElementById(id); };
-  var platformName = { tiktok: "TikTok", instagram: "Instagram" };
+  var platformName = { tiktok: "TikTok", instagram: "Instagram", facebook: "Facebook", youtube: "YouTube" };
 
   function rpc(fn, body) {
     return fetch(C.supabaseUrl + "/rest/v1/rpc/" + fn, {
@@ -74,6 +74,74 @@
     });
   }
 
+  // ---- apps the client allows ----
+  var appsBuilt = false, appsSaving = false;
+  function renderApps(known, allowed) {
+    var box = $("apps-list");
+    if (!appsBuilt) {
+      box.textContent = "";
+      (known || []).forEach(function (k) {
+        var label = document.createElement("label");
+        label.className = "agree";
+        var cb = document.createElement("input");
+        cb.type = "checkbox"; cb.value = k;
+        cb.addEventListener("change", saveApps);
+        label.appendChild(cb);
+        label.appendChild(document.createTextNode(" " + (platformName[k] || k)));
+        box.appendChild(label);
+      });
+      appsBuilt = true;
+    }
+    if (!appsSaving) {
+      Array.prototype.forEach.call(box.querySelectorAll("input"), function (cb) { cb.checked = (allowed || []).indexOf(cb.value) !== -1; });
+    }
+    $("iphone-apps").textContent = (allowed || []).map(function (k) { return platformName[k] || k; }).join(", ") || "none selected";
+  }
+  function saveApps() {
+    var picked = Array.prototype.map.call($("apps-list").querySelectorAll("input:checked"), function (cb) { return cb.value; });
+    appsSaving = true; $("apps-msg").textContent = "Saving...";
+    rpc("client_set_apps", { p_token: token, p_apps: picked }).then(function (res) {
+      appsSaving = false;
+      $("apps-msg").textContent = res && res.ok ? "Saved." : ((res && res.message) || "Could not save. Please try again.");
+      $("iphone-apps").textContent = picked.map(function (k) { return platformName[k] || k; }).join(", ") || "none selected";
+    }).catch(function () { appsSaving = false; $("apps-msg").textContent = "No connection. Please try again."; });
+  }
+
+  // ---- activity log ----
+  function activityText(a) {
+    var app = platformName[a.platform] || "An app";
+    var biz = C.businessName.charAt(0).toUpperCase() + C.businessName.slice(1);
+    switch (a.action) {
+      case "requested": return biz + " asked for a " + app + " code.";
+      case "received": return "A " + app + " code arrived.";
+      case "used": return "The " + app + " code was used to sign in.";
+      case "expired": return "A " + app + " code request ran out of time and was erased.";
+      case "cancelled": return "A " + app + " code request was cancelled.";
+      case "consented": return "You agreed to the terms.";
+      case "apps_changed": return "You changed which apps are allowed.";
+      case "revoked": return "You switched off access. Your number was erased.";
+      default: return null;
+    }
+  }
+  function renderActivity(list) {
+    var ul = $("activity-list");
+    ul.textContent = "";
+    var shown = 0;
+    (list || []).forEach(function (a) {
+      var text = activityText(a);
+      if (!text) { return; }
+      var li = document.createElement("li");
+      var when = document.createElement("span");
+      when.className = "when";
+      var d = new Date(a.at);
+      when.textContent = isNaN(d.getTime()) ? "" : d.toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+      li.appendChild(when);
+      li.appendChild(document.createTextNode(" " + text));
+      ul.appendChild(li); shown++;
+    });
+    if (!shown) { var li2 = document.createElement("li"); li2.textContent = "Nothing yet."; ul.appendChild(li2); }
+  }
+
   function load(first) {
     return rpc("client_info", { p_token: token }).then(function (info) {
       if (!info.found) { stopPoll(); show("invalid"); return; }
@@ -89,6 +157,8 @@
       } else if (info.status === "active") {
         $("a-name").textContent = info.name;
         renderRequests(info.requests || []);
+        renderApps(info.known_apps, info.allowed_apps);
+        renderActivity(info.activity);
         show("active");
         startPoll();
       } else {

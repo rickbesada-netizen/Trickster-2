@@ -1,3 +1,4 @@
+const CLIENT_APP_NAMES = { tiktok: 'TikTok', instagram: 'Instagram', facebook: 'Facebook', youtube: 'YouTube' };
 const tbody = document.getElementById('profile-tbody');
 const emptyState = document.getElementById('empty-state');
 const tableWrap = document.querySelector('.profile-table');
@@ -1580,8 +1581,8 @@ function renderClients(st) {
     if (c.status !== 'revoked') mk('Copy client link', () => copyTo('clients-message', c.link, 'Link copied. Send it to ' + c.name + '.'));
     if (c.phone) mk('Copy number', () => copyTo('clients-message', c.phone, 'Number copied.'));
     if (c.status === 'active') {
-      mk('Get TikTok code', () => clientsRequest(c.id, 'tiktok'), 'btn-primary');
-      mk('Get Instagram code', () => clientsRequest(c.id, 'instagram'), 'btn-primary');
+      (c.allowed_apps || ['tiktok', 'instagram']).forEach(app =>
+        mk('Get ' + CLIENT_APP_NAMES[app] + ' code', () => clientsRequest(c.id, app), 'btn-primary'));
     }
     if (c.status === 'active') mk('Switch off', async () => {
       if (!confirm('Switch off access for ' + c.name + '? Their number and any waiting codes are erased.')) return;
@@ -1596,7 +1597,7 @@ function renderClients(st) {
     c.requests.forEach(r => {
       const line = document.createElement('div');
       line.style.cssText = 'padding:6px 8px;background:rgba(45,212,191,.08);border-radius:6px;';
-      const plat = r.platform === 'tiktok' ? 'TikTok' : 'Instagram';
+      const plat = CLIENT_APP_NAMES[r.platform] || 'App';
       if (r.status === 'waiting') {
         line.textContent = plat + ' code requested. Now start the ' + plat + ' sign-up or login. Waiting for the code from ' + c.name + "'s phone...";
       } else {

@@ -46,6 +46,22 @@ class HubTests(unittest.TestCase):
         self.store.clients[-1].update(status="active", phone="0412345678", phone_os="android")
         return res["id"]
 
+    def test_only_allowed_apps_can_be_requested(self):
+        cid = self.active_client()
+        self.assertEqual(self.hub.status()["clients"][0]["allowed_apps"], ["tiktok", "instagram"])
+        with self.assertRaisesRegex(ValueError, "hasn't allowed Facebook"):
+            self.hub.request_code(cid, "facebook")
+        self.store.clients[0]["allowed_apps"] = ["facebook", "youtube"]
+        self.assertFalse(self.hub.request_code(cid, "facebook")["already"])
+        with self.assertRaisesRegex(ValueError, "hasn't allowed Tiktok"):
+            self.hub.request_code(cid, "tiktok")
+        with self.assertRaises(ValueError):
+            self.hub.request_code(cid, "paypal")
+
+    def test_sql_has_allowed_apps_and_activity(self):
+        for w in ("allowed_apps", "client_set_apps", "check_app_allowed", "'activity'"):
+            self.assertIn(w, clients_hub.SETUP_SQL)
+
     def test_add_client_gives_private_link(self):
         res = self.hub.add_client("  Sam  ", "")
         self.assertEqual(res["link"], "https://example.netlify.app/?t=tok1")

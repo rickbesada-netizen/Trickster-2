@@ -110,7 +110,7 @@ class MainActivity : Activity() {
         val token = Store.token(this)
 
         if (token == null) {
-            root.addView(text("Passes your TikTok and Instagram verification codes to your social media manager, so you never have to type them.", 16, color = "#5B6B76"))
+            root.addView(text("Passes your social media verification codes (only for apps you allowed on your page) to your social media manager, so you never have to type them.", 16, color = "#5B6B76"))
             root.addView(text("On your page, tap \"Connect the helper\". Or paste your link here:", 16))
             val box = EditText(this).apply {
                 hint = "Paste your link"; inputType = InputType.TYPE_TEXT_VARIATION_URI
@@ -121,7 +121,7 @@ class MainActivity : Activity() {
         } else {
             root.addView(text("Connected as ${Store.name(this)}", 18, true, "#0F766E"))
             if (!smsAllowed()) {
-                root.addView(text("One more step: allow the helper to see new text messages. It only acts on TikTok and Instagram codes.", 16))
+                root.addView(text("One more step: allow the helper to see new text messages. It only acts on codes from apps you allowed.", 16))
                 root.addView(button("Allow") {
                     ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECEIVE_SMS), 1)
                 })
@@ -129,7 +129,7 @@ class MainActivity : Activity() {
                 root.addView(text("All set. You don't need to do anything. Leave this installed.", 16))
             }
             root.addView(text("What it does", 17, true, top = 22))
-            root.addView(text("• Looks at each new text for a TikTok or Instagram verification code, and nothing else.\n" +
+            root.addView(text("• Looks at each new text for a TikTok, Instagram, Facebook or YouTube verification code, and nothing else.\n" +
                 "• Sends a code on only when your manager has just asked for one. Otherwise it is ignored.\n" +
                 "• Never stores your messages, and never reads old ones.\n" +
                 "• Stops the moment you tap Disconnect, or switch off access on your page.", 15, color = "#5B6B76"))
