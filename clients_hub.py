@@ -14,7 +14,7 @@ How it works
 Everything goes through the cloud account Trickster already uses. Codes are never kept: they are
 erased when shown, or after 15 minutes. Every request is logged (who, which client, when).
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 PLATFORMS = ("tiktok", "instagram", "facebook", "youtube")
 # The client page lives here. Change it when the site moves to its own address.
@@ -39,6 +39,10 @@ create table if not exists managed_clients (
   revoked_at timestamptz,
   created_at timestamptz not null default now()
 );
+
+-- Who added the client, and when their access ends (empty = until switched off).
+alter table managed_clients add column if not exists created_by uuid default auth.uid();
+alter table managed_clients add column if not exists access_until timestamptz;
 
 alter table managed_clients enable row level security;
 drop policy if exists "members manage their org's clients" on managed_clients;
@@ -105,11 +109,26 @@ drop trigger if exists code_requests_audit on code_requests;
 create trigger code_requests_audit after insert or update on code_requests
   for each row execute function audit_code_request();
 
--- Codes that nobody picked up are erased after 15 minutes.
+-- Codes that nobody picked up are erased after 15 minutes. A client whose access period
+-- has ended is switched off and their number erased.
 create or replace function tidy_code_requests() returns void
-language sql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public as $$
+declare r record;
+begin
   update code_requests set status = 'expired', code = null
    where status in ('waiting', 'received') and expires_at < now();
+  for r in
+    with ended as (
+      update managed_clients set status = 'revoked', revoked_at = now(), phone = null
+       where status in ('invited', 'active') and access_until is not null and access_until < now()
+      returning id, org_id)
+    select id, org_id from ended
+  loop
+    update code_requests set status = 'cancelled', code = null
+     where client_id = r.id and status in ('waiting', 'received');
+    insert into code_audit (org_id, client_id, action) values (r.org_id, r.id, 'access_ended');
+  end loop;
+end;
 $$;
 
 -- Shows a code to staff exactly once, then erases it.
@@ -166,6 +185,7 @@ begin
   return jsonb_build_object(
     'found', true, 'name', c.name, 'status', c.status, 'consent_version', c.consent_version,
     'allowed_apps', to_jsonb(c.allowed_apps), 'known_apps', to_jsonb(known_apps()),
+    'access_until', c.access_until,
     'requests', coalesce((
       select jsonb_agg(jsonb_build_object('id', r.id, 'platform', r.platform, 'expires_at', r.expires_at)
                        order by r.created_at)
@@ -308,6 +328,83 @@ begin
 end;
 $$;
 
+-- ---------------------------------------------------------------------------
+-- Employee access. Owners and admins see every client. Staff see only the clients they added
+-- or were given. Codes, requests and the activity log follow the same rule.
+-- ---------------------------------------------------------------------------
+create table if not exists client_assignments (
+  client_id uuid not null references managed_clients(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  org_id uuid not null references organizations(id) on delete cascade,
+  primary key (client_id, user_id)
+);
+
+-- Which browser profiles belong to which client.
+create table if not exists client_profiles (
+  client_id uuid not null references managed_clients(id) on delete cascade,
+  org_id uuid not null references organizations(id) on delete cascade,
+  profile_id text not null,
+  primary key (client_id, profile_id)
+);
+
+create or replace function is_org_admin(p_org uuid) returns boolean
+language sql security definer stable set search_path = public as $$
+  select exists (select 1 from memberships
+                  where org_id = p_org and user_id = auth.uid() and role in ('owner', 'admin'));
+$$;
+
+create or replace function can_see_client(p_client uuid) returns boolean
+language sql security definer stable set search_path = public as $$
+  select exists (
+    select 1 from managed_clients c
+      join memberships m on m.org_id = c.org_id and m.user_id = auth.uid()
+     where c.id = p_client
+       and (m.role in ('owner', 'admin')
+            or c.created_by = auth.uid()
+            or exists (select 1 from client_assignments a
+                        where a.client_id = c.id and a.user_id = auth.uid())));
+$$;
+
+alter table client_assignments enable row level security;
+drop policy if exists "admins manage assignments" on client_assignments;
+create policy "admins manage assignments" on client_assignments for all
+  using (is_org_admin(org_id)) with check (is_org_admin(org_id));
+drop policy if exists "people see their own assignments" on client_assignments;
+create policy "people see their own assignments" on client_assignments for select
+  using (user_id = auth.uid());
+
+alter table client_profiles enable row level security;
+drop policy if exists "people manage links for clients they can see" on client_profiles;
+create policy "people manage links for clients they can see" on client_profiles for all
+  using (can_see_client(client_id))
+  with check (can_see_client(client_id) and org_id in (select org_id from memberships where user_id = auth.uid()));
+
+drop policy if exists "members manage their org's clients" on managed_clients;
+drop policy if exists "see clients you may see" on managed_clients;
+-- created_by is checked on the row itself so a brand-new client is visible straight away.
+create policy "see clients you may see" on managed_clients for select
+  using (created_by = auth.uid() or can_see_client(id));
+drop policy if exists "add clients to your org" on managed_clients;
+create policy "add clients to your org" on managed_clients for insert
+  with check (org_id in (select org_id from memberships where user_id = auth.uid()));
+drop policy if exists "change clients you may see" on managed_clients;
+create policy "change clients you may see" on managed_clients for update
+  using (can_see_client(id))
+  with check (org_id in (select org_id from memberships where user_id = auth.uid()));
+drop policy if exists "admins delete clients" on managed_clients;
+create policy "admins delete clients" on managed_clients for delete using (is_org_admin(org_id));
+
+drop policy if exists "members manage their org's code requests" on code_requests;
+drop policy if exists "manage requests for clients you may see" on code_requests;
+create policy "manage requests for clients you may see" on code_requests for all
+  using (can_see_client(client_id))
+  with check (can_see_client(client_id));
+
+drop policy if exists "members read their org's audit log" on code_audit;
+drop policy if exists "read the log for clients you may see" on code_audit;
+create policy "read the log for clients you may see" on code_audit for select
+  using (can_see_client(client_id) or (client_id is null and is_org_admin(org_id)));
+
 grant execute on function client_info(text) to anon, authenticated;
 grant execute on function client_consent(text, text, text, text, text) to anon, authenticated;
 grant execute on function client_submit_code(text, uuid, text) to anon, authenticated;
@@ -316,11 +413,62 @@ grant execute on function client_forward_text(text, text) to anon, authenticated
 grant execute on function client_set_apps(text, text[]) to anon, authenticated;
 grant execute on function tidy_code_requests() to authenticated;
 grant execute on function take_code(uuid) to authenticated;
+grant execute on function can_see_client(uuid) to authenticated;
+grant execute on function is_org_admin(uuid) to authenticated;
 """
 
 
 def _now():
     return datetime.now(timezone.utc).isoformat()
+
+
+CONSENT_TERMS_V2 = [
+    "We use your mobile number only to receive verification codes from the apps you allow when we sign up or log in on your behalf.",
+    "You pick the apps on your page after you agree, and can change them any time.",
+    "A code reaches us either because you type it into your page, or through an optional helper on your phone that passes on only codes from the apps you allowed, and only when we have just asked for one.",
+    "Codes are shown to our staff once and then erased. Your other messages are never read or kept.",
+    "You can switch off access at any time and your number is erased.",
+]
+
+
+def render_consent_record(client, events, people):
+    """Plain printable HTML. No codes are ever included (none are stored in the log)."""
+    from html import escape as e
+
+    def when(v):
+        try:
+            return datetime.fromisoformat(str(v).replace("Z", "+00:00")).astimezone().strftime("%d/%m/%Y %I:%M %p")
+        except ValueError:
+            return str(v or "")
+
+    rows = []
+    for ev in sorted(events, key=lambda x: x.get("at") or ""):
+        who = people.get(ev.get("actor"), "") if ev.get("actor") else ""
+        rows.append(f"<tr><td>{e(when(ev.get('at')))}</td><td>{e(ev['action'].replace('_', ' '))}</td>"
+                    f"<td>{e((ev.get('platform') or '').capitalize())}</td><td>{e(who)}</td></tr>")
+    terms = "".join(f"<li>{e(t)}</li>" for t in CONSENT_TERMS_V2)
+    apps = ", ".join(a.capitalize() for a in (client.get("allowed_apps") or []))
+    ends = when(client["access_until"]) if client.get("access_until") else "Until switched off"
+    return (
+        "<!doctype html><html><head><meta charset='utf-8'><title>Consent record</title>"
+        "<style>body{font-family:Arial,sans-serif;max-width:760px;margin:30px auto;color:#111}"
+        "table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbb;padding:6px;text-align:left;font-size:13px}"
+        "h1{font-size:22px}h2{font-size:16px;margin-top:24px}</style></head><body>"
+        "<h1>Consent record</h1>"
+        f"<p><b>Client:</b> {e(client['name'])}<br>"
+        f"<b>Agreed on:</b> {e(when(client.get('consent_at')) or 'Not yet agreed')}<br>"
+        f"<b>Name typed when agreeing:</b> {e(client.get('consent_name') or '')}<br>"
+        f"<b>Terms version:</b> {e(client.get('consent_version') or '')}<br>"
+        f"<b>Status:</b> {e(client['status'])}<br>"
+        f"<b>Apps allowed:</b> {e(apps)}<br>"
+        f"<b>Access ends:</b> {e(ends)}</p>"
+        f"<h2>What they agreed to (summary of the terms shown)</h2><ul>{terms}</ul>"
+        "<h2>Activity</h2>"
+        "<table><tr><th>When</th><th>What happened</th><th>App</th><th>Staff member</th></tr>"
+        + "".join(rows) + "</table>"
+        "<p style='color:#555;font-size:12px'>Verification codes are never stored in this log.</p>"
+        "</body></html>")
+
 
 
 class CloudClientsStore:
@@ -342,7 +490,9 @@ class CloudClientsStore:
             self._c.table("managed_clients").select("id").limit(1).execute()
             self._c.table("code_requests").select("id").limit(1).execute()
             self._c.table("code_audit").select("id").limit(1).execute()
-            self._c.table("managed_clients").select("allowed_apps").limit(1).execute()
+            self._c.table("managed_clients").select("allowed_apps,access_until,created_by").limit(1).execute()
+            self._c.table("client_assignments").select("client_id").limit(1).execute()
+            self._c.table("client_profiles").select("client_id").limit(1).execute()
             return True
         except Exception as e:  # noqa: BLE001
             text = str(e).lower()
@@ -371,6 +521,29 @@ class CloudClientsStore:
     def delete_client(self, client_id):
         self._c.table("managed_clients").delete().eq("id", client_id).execute()
 
+    def set_access_until(self, client_id, when_iso):
+        self._c.table("managed_clients").update({"access_until": when_iso}).eq("id", client_id).execute()
+
+    def assignments(self):
+        return self._c.table("client_assignments").select("client_id,user_id").execute().data or []
+
+    def assign(self, client_id, user_id):
+        self._c.table("client_assignments").upsert(
+            {"client_id": client_id, "user_id": user_id, "org_id": self.org_id}).execute()
+
+    def unassign(self, client_id, user_id):
+        self._c.table("client_assignments").delete().eq("client_id", client_id).eq("user_id", user_id).execute()
+
+    def links(self):
+        return self._c.table("client_profiles").select("client_id,profile_id").execute().data or []
+
+    def link_profile(self, client_id, profile_id):
+        self._c.table("client_profiles").upsert(
+            {"client_id": client_id, "profile_id": profile_id, "org_id": self.org_id}).execute()
+
+    def unlink_profile(self, client_id, profile_id):
+        self._c.table("client_profiles").delete().eq("client_id", client_id).eq("profile_id", profile_id).execute()
+
     def open_requests(self):
         return (self._c.table("code_requests").select("id,client_id,platform,status,created_at,expires_at")
                 .in_("status", ["waiting", "received"]).order("created_at").execute().data or [])
@@ -391,9 +564,23 @@ class CloudClientsStore:
 
 
 class ClientsHub:
-    def __init__(self, store, site_url=CLIENT_SITE_URL):
+    def __init__(self, store, site_url=CLIENT_SITE_URL, people=None, role="owner", me=None):
         self.store = store
         self.site_url = site_url.rstrip("/")
+        self._people = people or (lambda: [])
+        self.role = role
+        self.me = me
+
+    @property
+    def is_admin(self):
+        return self.role in ("owner", "admin")
+
+    def _names(self):
+        out = {}
+        for m in self._people():
+            email = m.get("email") or ""
+            out[m["user_id"]] = email.split("@")[0] if email and email != "(unknown)" else "a team member"
+        return out
 
     def link_for(self, client):
         return f"{self.site_url}/?t={client['token']}"
@@ -408,6 +595,12 @@ class ClientsHub:
             by_client.setdefault(r["client_id"], []).append(
                 {"id": r["id"], "platform": r["platform"], "status": r["status"], "expires_at": r["expires_at"]})
         names = {c["id"]: c["name"] for c in clients}
+        people = self._names()
+        assigned, linked = {}, {}
+        for a in self.store.assignments():
+            assigned.setdefault(a["client_id"], []).append(a["user_id"])
+        for l in self.store.links():
+            linked.setdefault(l["client_id"], []).append(l["profile_id"])
         rows = []
         for c in clients:
             rows.append({
@@ -415,13 +608,20 @@ class ClientsHub:
                 "phone": c.get("phone") or "", "phone_os": c.get("phone_os") or "",
                 "consent_at": c.get("consent_at"), "link": self.link_for(c),
                 "allowed_apps": c.get("allowed_apps") or ["tiktok", "instagram"],
+                "access_until": c.get("access_until"),
+                "assigned": assigned.get(c["id"], []),
+                "profiles": sorted(linked.get(c["id"], [])),
                 "requests": by_client.get(c["id"], []),
             })
         audit = []
         for a in self.store.audit():
             audit.append({"when": a.get("at"), "client": names.get(a.get("client_id"), "(removed client)"),
-                          "platform": a.get("platform") or "", "action": a["action"]})
-        return {"clients": rows, "audit": audit}
+                          "platform": a.get("platform") or "", "action": a["action"],
+                          "who": people.get(a.get("actor"), "") if a.get("actor") else ""})
+        members = []
+        if self.is_admin:
+            members = [{"user_id": uid, "name": nm} for uid, nm in people.items() if uid != self.me]
+        return {"clients": rows, "audit": audit, "can_manage": self.is_admin, "members": members}
 
     def add_client(self, name, email=""):
         name = (name or "").strip()
@@ -429,6 +629,37 @@ class ClientsHub:
             raise ValueError("Type the client's name first.")
         c = self.store.add_client(name[:80], (email or "").strip()[:120])
         return {"id": c["id"], "link": self.link_for(c)}
+
+    def set_access(self, client_id, days):
+        """days: number of days from now, or 0/None for no end date."""
+        days = int(days or 0)
+        if days < 0 or days > 3650:
+            raise ValueError("Choose a number of days between 1 and 3650, or none.")
+        when = None if not days else (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()
+        self.store.set_access_until(client_id, when)
+        return {"access_until": when}
+
+    def assign(self, client_id, user_id, on=True):
+        if not self.is_admin:
+            raise ValueError("Only the owner or an admin can choose who sees a client.")
+        (self.store.assign if on else self.store.unassign)(client_id, user_id)
+        return {}
+
+    def link_profile(self, client_id, profile_id, on=True):
+        profile_id = (profile_id or "").strip()
+        if not profile_id:
+            raise ValueError("Choose a profile first.")
+        (self.store.link_profile if on else self.store.unlink_profile)(client_id, profile_id)
+        return {}
+
+    def consent_record(self, client_id):
+        """A printable record of what the client agreed to and what has happened since."""
+        client = next((c for c in self.store.list_clients() if c["id"] == client_id), None)
+        if client is None:
+            raise ValueError("That client no longer exists.")
+        people = self._names()
+        events = [a for a in self.store.audit(500) if a.get("client_id") == client_id]
+        return render_consent_record(client, events, people)
 
     def request_code(self, client_id, platform):
         if platform not in PLATFORMS:

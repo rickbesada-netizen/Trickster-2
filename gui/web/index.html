@@ -38,6 +38,10 @@
         <button class="btn btn-ghost" id="auth-signup">Sign up</button>
         <button class="btn btn-primary" id="auth-signin">Sign in</button>
       </div>
+      <label class="field" id="auth-code-row" hidden>
+        <span>6-digit code from your authenticator app</span>
+        <input type="text" id="auth-code" inputmode="numeric" maxlength="6" placeholder="123456" />
+      </label>
       <p class="auth-note" id="auth-note"></p>
     </div>
   </div>
@@ -56,6 +60,7 @@
         <a class="nav-item" id="nav-fleet" href="#">Fleet Schedule</a>
         <a class="nav-item" id="nav-devices" href="#">My Computers</a>
         <a class="nav-item" id="nav-clients" href="#">Clients</a>
+        <a class="nav-item" id="nav-health" href="#">Health &amp; Backups</a>
       </div>
       <div class="nav-section">
         <div class="nav-label">Groups</div>
@@ -630,6 +635,42 @@
       </div>
     </div>
   </div>
+
+  <div class="modal-overlay" id="health-modal" hidden>
+    <div class="modal modal-wide" role="dialog" aria-labelledby="health-modal-title" style="width:860px;">
+      <h2 id="health-modal-title">Health &amp; Backups</h2>
+      <p class="modal-sub">Checks each profile's proxy (is it working, how fast, does its location match the profile) and whether
+        it is still logged in to TikTok and Instagram. Login checks only look at whether a saved login exists, never at
+        passwords or messages. A profile that is open can't be checked for login or backed up until you close it.</p>
+      <div class="modal-actions" style="justify-content:flex-start;margin-top:0;flex-wrap:wrap;">
+        <button class="btn btn-primary" id="health-run-clients">Check client profiles</button>
+        <button class="btn btn-ghost" id="health-run-all">Check all profiles</button>
+        <button class="btn btn-ghost" id="backup-all">Back up all profiles</button>
+        <button class="btn btn-ghost" id="backup-restore">Restore a backup...</button>
+        <button class="btn btn-ghost" id="backup-folder">Open backups folder</button>
+      </div>
+      <p class="modal-sub" id="health-progress"></p>
+      <div id="health-list" style="max-height:300px;overflow:auto;"></div>
+      <div class="nav-label" style="margin-top:10px;">Recent alerts</div>
+      <div id="alerts-list" class="modal-sub"></div>
+      <div class="nav-label" style="margin-top:10px;">Two-step login</div>
+      <p class="modal-sub" id="mfa-state">Checking...</p>
+      <div class="modal-actions" style="justify-content:flex-start;margin-top:0;flex-wrap:wrap;">
+        <button class="btn btn-ghost" id="mfa-start" hidden>Turn on two-step login</button>
+        <input type="text" id="mfa-code" inputmode="numeric" maxlength="6" placeholder="6-digit code" hidden style="width:130px;" />
+        <button class="btn btn-primary" id="mfa-confirm" hidden>Confirm</button>
+        <button class="btn btn-ghost" id="mfa-off" hidden>Turn off</button>
+      </div>
+      <p class="modal-sub" id="mfa-secret"></p>
+      <p class="modal-sub"><strong>Backups hold saved logins.</strong> Keep the backups folder private and don't share the files.</p>
+      <p class="modal-sub" id="health-message"></p>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="health-close">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-box" style="position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:8px;z-index:9999;max-width:340px;"></div>
 
   <script src="script.js"></script>
 </body>

@@ -119,6 +119,7 @@
       case "cancelled": return "A " + app + " code request was cancelled.";
       case "consented": return "You agreed to the terms.";
       case "apps_changed": return "You changed which apps are allowed.";
+      case "access_ended": return "Your access period ended. Your number was erased.";
       case "revoked": return "You switched off access. Your number was erased.";
       default: return null;
     }
@@ -158,6 +159,12 @@
         $("a-name").textContent = info.name;
         renderRequests(info.requests || []);
         // Older database setup (before the new setup code is run): hide the two new sections.
+        var note = $("access-note");
+        if (info.access_until) {
+          var d = new Date(info.access_until);
+          note.textContent = "Your access is set to end on " + d.toLocaleDateString([], { day: "numeric", month: "long", year: "numeric" }) + ". You can switch it off earlier at any time.";
+          note.hidden = false;
+        } else { note.hidden = true; }
         $("apps").hidden = !info.known_apps;
         $("activity").hidden = !info.known_apps;
         if (info.known_apps) { renderApps(info.known_apps, info.allowed_apps); renderActivity(info.activity); }

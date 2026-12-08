@@ -1032,8 +1032,16 @@ document.getElementById('auth-signup').addEventListener('click', async () => {
 
 document.getElementById('auth-signin').addEventListener('click', async () => {
   setAuthNote('Signing in…');
-  const result = await window.pywebview.api.cloud_sign_in(authEmailInput.value, authPasswordInput.value);
+  const codeRow = document.getElementById('auth-code-row');
+  let result;
+  if (!codeRow.hidden && document.getElementById('auth-code').value.trim()) {
+    result = await window.pywebview.api.cloud_sign_in_code(document.getElementById('auth-code').value);
+  } else {
+    result = await window.pywebview.api.cloud_sign_in(authEmailInput.value, authPasswordInput.value);
+    if (result.need_code) { codeRow.hidden = false; setAuthNote(result.message, 'ok'); return; }
+  }
   if (result.ok) {
+    codeRow.hidden = true; document.getElementById('auth-code').value = '';
     await enterApp(authEmailInput.value);
   } else {
     setAuthNote(result.message, 'bad');
@@ -1584,6 +1592,10 @@ function renderClients(st) {
       (c.allowed_apps || ['tiktok', 'instagram']).forEach(app =>
         mk('Get ' + CLIENT_APP_NAMES[app] + ' code', () => clientsRequest(c.id, app), 'btn-primary'));
     }
+    mk('Consent record', async () => {
+      const r = await window.pywebview.api.clients_consent_record(c.id);
+      document.getElementById('clients-message').textContent = r.ok ? 'Consent record saved to your Documents folder and opened.' : (r.message || '');
+    });
     if (c.status === 'active') mk('Switch off', async () => {
       if (!confirm('Switch off access for ' + c.name + '? Their number and any waiting codes are erased.')) return;
       await window.pywebview.api.clients_revoke(c.id); await refreshClients();
@@ -1593,6 +1605,7 @@ function renderClients(st) {
       await window.pywebview.api.clients_delete(c.id); await refreshClients();
     });
     card.appendChild(row);
+    clientExtras(c, st, card);
 
     c.requests.forEach(r => {
       const line = document.createElement('div');
@@ -1622,15 +1635,95 @@ function renderClients(st) {
 
   const nice = {requested: 'asked for a code', received: 'code arrived', used: 'code shown to staff',
                 expired: 'code expired unused', cancelled: 'request cancelled', consented: 'accepted the terms',
-                revoked: 'switched access off'};
+                revoked: 'switched access off', access_ended: 'access period ended, number erased', apps_changed: 'changed the allowed apps'};
   const au = document.getElementById('clients-audit');
   au.innerHTML = st.audit.length ? st.audit.map(a =>
     '<div>' + esc(new Date(a.when).toLocaleString()) + ' - ' + esc(a.client) +
-    (a.platform ? ' (' + esc(a.platform) + ')' : '') + ': ' + esc(nice[a.action] || a.action) + '</div>').join('') : 'Nothing yet.';
+    (a.platform ? ' (' + esc(a.platform) + ')' : '') + ': ' + esc(nice[a.action] || a.action) +
+    (a.who ? ' - by ' + esc(a.who) : '') + '</div>').join('') : 'Nothing yet.';
+}
+
+let clientProfilesCache = [];
+function clientsMsg(t) { document.getElementById('clients-message').textContent = t || ''; }
+
+function clientExtras(c, st, card) {
+  const line = () => { const d = document.createElement('div'); d.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px;'; return d; };
+  const btn = (label, fn, cls) => { const b = document.createElement('button'); b.className = 'btn ' + (cls || 'btn-ghost'); b.style.padding = '2px 8px'; b.textContent = label; b.addEventListener('click', fn); return b; };
+  const nameOf = f => (clientProfilesCache.find(p => p.file === f) || {}).id || f;
+
+  // Browser profiles linked to this client
+  const pl = line();
+  pl.append(Object.assign(document.createElement('span'), { textContent: 'Profiles:', style: 'opacity:.7' }));
+  if (!c.profiles.length) pl.append(Object.assign(document.createElement('span'), { textContent: 'none linked', style: 'opacity:.6' }));
+  c.profiles.forEach(f => {
+    const chip = document.createElement('span');
+    chip.style.cssText = 'display:inline-flex;gap:4px;align-items:center;padding:2px 6px;border:1px solid var(--border);border-radius:6px;';
+    chip.append(document.createTextNode(nameOf(f)));
+    if (c.status === 'active') (c.allowed_apps || []).forEach(app =>
+      chip.append(btn('Open + ' + CLIENT_APP_NAMES[app] + ' code', async () => {
+        const r = await window.pywebview.api.clients_open_and_request(c.id, f, app);
+        clientsMsg(r.ok ? (r.launched ? 'Opening ' + nameOf(f) + '. Now start the ' + CLIENT_APP_NAMES[app] + ' sign-up or login.' : (r.launch_message || '')) : (r.message || ''));
+        await refreshClients();
+      }, 'btn-primary')));
+    chip.append(btn('x', async () => { await window.pywebview.api.clients_link(c.id, f, false); await refreshClients(); }));
+    pl.append(chip);
+  });
+  const sel = document.createElement('select');
+  sel.style.cssText = 'max-width:200px;';
+  sel.innerHTML = '<option value="">Link a profile...</option>' + clientProfilesCache.filter(p => !c.profiles.includes(p.file))
+    .map(p => '<option value="' + esc(p.file) + '">' + esc(p.id) + '</option>').join('');
+  sel.addEventListener('change', async () => {
+    if (!sel.value) return;
+    const r = await window.pywebview.api.clients_link(c.id, sel.value, true);
+    clientsMsg(r.ok ? '' : r.message); await refreshClients();
+  });
+  pl.append(sel);
+  card.appendChild(pl);
+
+  // How long they have agreed to
+  if (c.status !== 'revoked') {
+    const al = line();
+    al.append(Object.assign(document.createElement('span'), { textContent: 'Access:', style: 'opacity:.7' }));
+    const ends = c.access_until ? 'ends ' + new Date(c.access_until).toLocaleDateString() : 'until switched off';
+    al.append(document.createTextNode(ends));
+    const as = document.createElement('select');
+    as.innerHTML = '<option value="">Change...</option><option value="30">1 month from now</option><option value="90">3 months from now</option>' +
+      '<option value="180">6 months from now</option><option value="365">12 months from now</option><option value="0">No end date</option>';
+    as.addEventListener('change', async () => {
+      if (as.value === '') return;
+      const r = await window.pywebview.api.clients_access(c.id, Number(as.value));
+      clientsMsg(r.ok ? '' : r.message); await refreshClients();
+    });
+    al.append(as);
+    card.appendChild(al);
+  }
+
+  // Which team members can see this client (owner/admin only)
+  if (st.can_manage && st.members.length) {
+    const wl = line();
+    wl.append(Object.assign(document.createElement('span'), { textContent: 'Also visible to:', style: 'opacity:.7' }));
+    st.members.forEach(m => {
+      const lab = document.createElement('label'); lab.style.cssText = 'display:inline-flex;gap:4px;align-items:center;';
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = c.assigned.includes(m.user_id);
+      cb.addEventListener('change', async () => {
+        const r = await window.pywebview.api.clients_assign(c.id, m.user_id, cb.checked);
+        clientsMsg(r.ok ? '' : r.message); await refreshClients();
+      });
+      lab.append(cb, document.createTextNode(m.name));
+      wl.append(lab);
+    });
+    wl.append(Object.assign(document.createElement('span'), { textContent: '(owners and admins always see everyone)', style: 'opacity:.55' }));
+    card.appendChild(wl);
+  }
 }
 
 async function refreshClients() {
-  try { renderClients(await window.pywebview.api.clients_status()); }
+  const ae = document.activeElement;
+  if (ae && (ae.tagName === 'SELECT') && document.getElementById('clients-list').contains(ae)) return;  // don't reset a dropdown while it is open
+  try {
+    if (!clientProfilesCache.length) { try { clientProfilesCache = await window.pywebview.api.list_profiles(); } catch (e) { /* ignore */ } }
+    renderClients(await window.pywebview.api.clients_status());
+  }
   catch (e) { document.getElementById('clients-message').textContent = String(e); }
 }
 
@@ -1676,4 +1769,140 @@ document.getElementById('clients-site-save').addEventListener('click', async () 
   const res = await window.pywebview.api.clients_set_site(document.getElementById('clients-site').value);
   document.getElementById('clients-message').textContent = res.ok ? 'Saved.' : res.message;
   if (res.ok) await refreshClients();
+});
+
+
+// ---------------------------------------------------------------------------
+// Health & Backups, and alerts
+// ---------------------------------------------------------------------------
+const healthModal = document.getElementById('health-modal');
+let healthTimer = null;
+const recentAlerts = [];
+
+function showToast(text) {
+  const box = document.getElementById('toast-box');
+  const t = document.createElement('div');
+  t.style.cssText = 'padding:10px 12px;background:#1d2b2a;border:1px solid #2dd4bf;border-radius:8px;color:#e8fffb;font-size:13px;';
+  t.textContent = text;
+  box.appendChild(t);
+  setTimeout(() => t.remove(), 9000);
+}
+
+function renderAlerts() {
+  document.getElementById('alerts-list').innerHTML = recentAlerts.length
+    ? recentAlerts.slice().reverse().map(a => '<div>' + esc(a.at) + ' - ' + esc(a.text) + '</div>').join('') : 'Nothing yet.';
+}
+
+let lastAlertId = 0;
+async function pollAlerts() {
+  try {
+    const r = await window.pywebview.api.alerts_poll(lastAlertId);
+    if (!r || !r.ok) return;
+    r.alerts.forEach(a => { recentAlerts.push(a); showToast(a.text); });
+    lastAlertId = r.last_id;
+    if (r.alerts.length) renderAlerts();
+  } catch (e) { /* the window may still be starting */ }
+}
+window.addEventListener('pywebviewready', () => { pollAlerts(); setInterval(pollAlerts, 6000); });
+
+const HEALTH_STATE = { ok: 'OK', slow: 'Slow', mismatch: 'Location mismatch', failed: 'Not working', none: 'No proxy', unknown: 'Not tested' };
+const LOGIN_STATE = { logged_in: 'Logged in', logged_out: 'Logged out', unknown: 'Unknown' };
+
+function renderHealth(st) {
+  const list = document.getElementById('health-list');
+  document.getElementById('health-progress').textContent = st.running
+    ? 'Checking... ' + st.done + ' of ' + st.total : (st.total ? 'Last check: ' + st.done + ' profiles.' : '');
+  if (!st.results.length) { list.innerHTML = ''; return; }
+  const rows = st.results.slice().sort((a, b) => a.file.localeCompare(b.file)).map(r => {
+    const p = r.proxy || {}; const bad = ['failed', 'mismatch'].includes(p.state);
+    const lg = r.login || {};
+    return '<tr' + (bad ? ' style="color:#ff9b9b"' : '') + '><td>' + esc(r.id) + '</td><td>' + esc(HEALTH_STATE[p.state] || p.state) +
+      '</td><td>' + esc(p.message || '') + '</td><td>' + esc(p.ip || '') + '</td><td>TikTok: ' + esc(LOGIN_STATE[lg.tiktok] || '-') +
+      '<br>Instagram: ' + esc(LOGIN_STATE[lg.instagram] || '-') + '</td><td><button class="btn btn-ghost" style="padding:2px 8px" data-backup="' +
+      esc(r.file) + '">Back up</button></td></tr>';
+  }).join('');
+  list.innerHTML = '<table style="width:100%;font-size:12px;border-collapse:collapse;"><tr style="text-align:left;opacity:.7"><th>Profile</th><th>Proxy</th><th>Details</th><th>IP</th><th>Logins</th><th></th></tr>' + rows + '</table>';
+  list.querySelectorAll('[data-backup]').forEach(b => b.addEventListener('click', async () => {
+    const r = await window.pywebview.api.backup_profile(b.dataset.backup);
+    document.getElementById('health-message').textContent = r.ok ? 'Backed up to ' + r.path : r.message;
+  }));
+}
+
+async function refreshHealth() {
+  try {
+    const st = await window.pywebview.api.health_status();
+    renderHealth(st);
+    if (!st.running && healthTimer) { clearInterval(healthTimer); healthTimer = null; }
+  } catch (e) { document.getElementById('health-message').textContent = String(e); }
+}
+
+async function startHealth(scope) {
+  document.getElementById('health-message').textContent = '';
+  await window.pywebview.api.health_run(scope);
+  if (healthTimer) clearInterval(healthTimer);
+  healthTimer = setInterval(refreshHealth, 1500);
+  refreshHealth();
+}
+
+document.getElementById('nav-health').addEventListener('click', async (e) => {
+  e.preventDefault();
+  healthModal.hidden = false; renderAlerts(); refreshHealth();
+});
+document.getElementById('health-close').addEventListener('click', () => {
+  healthModal.hidden = true;
+  if (healthTimer) clearInterval(healthTimer); healthTimer = null;
+});
+document.getElementById('health-run-clients').addEventListener('click', () => startHealth('clients'));
+document.getElementById('health-run-all').addEventListener('click', () => startHealth('all'));
+document.getElementById('backup-folder').addEventListener('click', () => window.pywebview.api.backup_open_folder());
+document.getElementById('backup-all').addEventListener('click', async () => {
+  const msg = document.getElementById('health-message'); msg.textContent = 'Backing up...';
+  const r = await window.pywebview.api.backup_all();
+  msg.textContent = r.ok ? ('Backed up ' + r.done + ' profile(s) to ' + r.folder +
+    (r.skipped_open ? '. Skipped ' + r.skipped_open + ' that are open. Close them and run it again.' : '') +
+    (r.failed ? '. ' + r.failed + ' failed.' : '')) : r.message;
+});
+document.getElementById('backup-restore').addEventListener('click', async () => {
+  const msg = document.getElementById('health-message');
+  let r = await window.pywebview.api.backup_restore(false);
+  if (r.need_confirm) {
+    if (!confirm(r.profile + ' already exists on this computer. Replace it with the backup?')) { msg.textContent = 'Restore cancelled.'; return; }
+    r = await window.pywebview.api.backup_restore(true, r.path);
+  }
+  msg.textContent = r.ok ? 'Restored ' + r.profile + '. Reopen the profile list to see it.' : (r.message || '');
+});
+
+
+// Two-step login (Trickster sign-in only; see the Health & Backups window)
+async function mfaRefresh() {
+  const st = document.getElementById('mfa-state');
+  const r = await window.pywebview.api.mfa_status();
+  const on = r && r.ok && r.enabled;
+  st.textContent = !r || !r.ok ? 'Could not check: ' + (r && r.message || '') : on ? 'On. Signing in to Trickster asks for a code.' : 'Off. Anyone with your password can sign in.';
+  document.getElementById('mfa-start').hidden = !(r && r.ok) || on;
+  document.getElementById('mfa-off').hidden = !on;
+  document.getElementById('mfa-confirm').hidden = true;
+  document.getElementById('mfa-code').hidden = true;
+  document.getElementById('mfa-secret').textContent = '';
+}
+let mfaMode = '';
+document.getElementById('nav-health').addEventListener('click', () => { mfaRefresh(); });
+document.getElementById('mfa-start').addEventListener('click', async () => {
+  const r = await window.pywebview.api.mfa_start();
+  if (!r.ok) { document.getElementById('mfa-secret').textContent = r.message; return; }
+  mfaMode = 'on';
+  document.getElementById('mfa-secret').textContent = 'In an authenticator app (Google Authenticator, Microsoft Authenticator, Authy) add a key manually and type this secret: ' + r.secret + ' . Then enter the 6-digit code it shows.';
+  document.getElementById('mfa-code').hidden = false; document.getElementById('mfa-confirm').hidden = false;
+  document.getElementById('mfa-start').hidden = true;
+});
+document.getElementById('mfa-off').addEventListener('click', () => {
+  mfaMode = 'off';
+  document.getElementById('mfa-secret').textContent = 'Enter a current 6-digit code to turn it off.';
+  document.getElementById('mfa-code').hidden = false; document.getElementById('mfa-confirm').hidden = false;
+});
+document.getElementById('mfa-confirm').addEventListener('click', async () => {
+  const code = document.getElementById('mfa-code').value;
+  const r = mfaMode === 'on' ? await window.pywebview.api.mfa_finish(code) : await window.pywebview.api.mfa_turn_off(code);
+  document.getElementById('mfa-code').value = '';
+  if (r.ok) mfaRefresh(); else document.getElementById('mfa-secret').textContent = r.message;
 });

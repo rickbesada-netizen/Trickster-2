@@ -122,6 +122,10 @@ def _is_network_error(e) -> bool:
     return any(w in text for w in ("timed out", "timeout", "connection", "network", "name resolution", "unreachable", "getaddrinfo"))
 
 
+class MfaRequired(Exception):
+    pass
+
+
 class CloudSync:
     offline = False
 
@@ -187,6 +191,11 @@ class CloudSync:
         client = self._get_client()
         print("[cloud] sign_in: client ready, calling auth.sign_in_with_password...", flush=True)
         result = client.auth.sign_in_with_password({"email": email, "password": password})
+        factor = self._totp_factor(client)
+        if factor:
+            # Two-step login is on for this account: hold here until the 6-digit code is given.
+            self._pending_factor = factor
+            raise MfaRequired("Enter the 6-digit code from your authenticator app.")
         print("[cloud] sign_in: auth call returned, loading org...", flush=True)
         self.user = result.user
         self._load_org_id()
@@ -194,6 +203,55 @@ class CloudSync:
         self._save_session(result.session.access_token, result.session.refresh_token)
         print("[cloud] sign_in: done", flush=True)
         return result
+
+    @staticmethod
+    def _totp_factor(client):
+        try:
+            for f in client.auth.mfa.list_factors().totp:
+                if str(f.status) in ("verified", "FactorStatus.VERIFIED"):
+                    return f.id
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
+    def sign_in_with_code(self, code: str):
+        """Second step of a two-step sign-in."""
+        client = self._get_client()
+        fid = getattr(self, "_pending_factor", None)
+        if not fid:
+            raise RuntimeError("Start by entering your email and password.")
+        client.auth.mfa.challenge_and_verify({"factor_id": fid, "code": str(code).strip()})
+        self._pending_factor = None
+        session = client.auth.get_session()
+        self.user = session.user
+        self._load_org_id()
+        self._save_session(session.access_token, session.refresh_token)
+        return session
+
+    def mfa_enabled(self) -> bool:
+        return bool(self._totp_factor(self._get_client()))
+
+    def mfa_start(self):
+        """Begin setting up two-step login. Returns the secret to type into an authenticator app."""
+        client = self._get_client()
+        res = client.auth.mfa.enroll({"factor_type": "totp", "friendly_name": "Trickster"})
+        self._enrolling = res.id
+        return {"secret": res.totp.secret, "uri": res.totp.uri}
+
+    def mfa_finish(self, code: str):
+        fid = getattr(self, "_enrolling", None)
+        if not fid:
+            raise RuntimeError("Start the setup again.")
+        self._get_client().auth.mfa.challenge_and_verify({"factor_id": fid, "code": str(code).strip()})
+        self._enrolling = None
+
+    def mfa_turn_off(self, code: str):
+        client = self._get_client()
+        fid = self._totp_factor(client)
+        if not fid:
+            return
+        client.auth.mfa.challenge_and_verify({"factor_id": fid, "code": str(code).strip()})
+        client.auth.mfa.unenroll({"factor_id": fid})
 
     def try_restore_session(self) -> bool:
         """Called on app startup — if a session was saved from a previous

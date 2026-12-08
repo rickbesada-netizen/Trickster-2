@@ -31,7 +31,7 @@ import webview
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.path.insert(0, str(Path(__file__).parent))
-from cloud import CloudSync
+from cloud import CloudSync, MfaRequired
 import profile_pools
 import bulk_proxy
 import app_api
@@ -39,6 +39,8 @@ import plan_runner
 import fleet_scheduler
 import device_agent
 import clients_hub
+import health
+import backup
 import generate_profiles as generate_profiles_module
 import launcher
 import extension_policy
@@ -172,6 +174,10 @@ class Api:
         # Built-in local API (see app_api.py). Underscore-prefixed on
         # purpose: pywebview only exposes public attributes to the JS side.
         self._runner = app_api.ProfileRunner(launcher, self._profile_files, lambda: self.cloud)
+        self._alert_lock = threading.Lock()
+        self._alerts, self._alert_seq, self._alert_last_scan = [], 0, 0.0
+        self._alerted_codes = set()
+        self._health = {}
         self._agent = None  # linked-computers helper, started once signed in (see device_agent.py)
         self._local_api = app_api.LocalApi(self._runner, self._profile_files, self._api_describe, self.bulk_assign_proxies,
                                            devices_fn=lambda: self._agent)
@@ -1584,7 +1590,15 @@ class Api:
         if not self.cloud.is_signed_in():
             raise RuntimeError("Sign in to your account first (Cloud Sync, bottom left).")
         store = clients_hub.CloudClientsStore(self.cloud)
-        return clients_hub.ClientsHub(store, self._clients_site_url())
+
+        def people():
+            try:
+                return self.cloud.list_members()
+            except Exception:  # noqa: BLE001
+                return []
+        me = getattr(getattr(self.cloud, "user", None), "id", None)
+        return clients_hub.ClientsHub(store, self._clients_site_url(), people=people,
+                                      role=self.cloud.role or "staff", me=me)
 
     def _clients_site_url(self):
         try:
@@ -1635,6 +1649,191 @@ class Api:
     def clients_delete(self, client_id):
         return self._clients_do(lambda h: h.delete(client_id))
 
+    def clients_assign(self, client_id, user_id, on):
+        return self._clients_do(lambda h: h.assign(client_id, user_id, bool(on)))
+
+    def clients_access(self, client_id, days):
+        return self._clients_do(lambda h: h.set_access(client_id, days))
+
+    def clients_link(self, client_id, profile_file, on=True):
+        return self._clients_do(lambda h: h.link_profile(client_id, profile_file, bool(on)))
+
+    def clients_open_and_request(self, client_id, profile_file, platform):
+        """One button: open the client's profile and ask for a code from the app."""
+        def go(h):
+            res = h.request_code(client_id, platform)
+            launched = self.launch_profile(profile_file)
+            return {"already": res.get("already"), "launched": launched.get("ok"),
+                    "launch_message": launched.get("message", "")}
+        return self._clients_do(go)
+
+    def clients_consent_record(self, client_id):
+        """Saves a printable consent record to Documents and opens it."""
+        import os, re
+        def go(h):
+            html = h.consent_record(client_id)
+            client = next((c for c in h.store.list_clients() if c["id"] == client_id), {"name": "client"})
+            folder = Path.home() / "Documents" / "Trickster consent records"
+            folder.mkdir(parents=True, exist_ok=True)
+            safe = re.sub(r"[^A-Za-z0-9 _-]", "", client["name"]).strip() or "client"
+            path = folder / f"Consent record - {safe}.html"
+            path.write_text(html, encoding="utf-8")
+            try:
+                os.startfile(str(path))  # Windows
+            except Exception:  # noqa: BLE001
+                import webbrowser
+                webbrowser.open(path.as_uri())
+            return {"path": str(path)}
+        return self._clients_do(go)
+
+    # ------------------------------------------------------------------
+    # Health checks, backups and alerts
+    # ------------------------------------------------------------------
+    def _alert(self, text):
+        with self._alert_lock:
+            self._alert_seq += 1
+            self._alerts.append({"id": self._alert_seq, "text": text, "at": datetime.now().strftime("%d/%m %I:%M %p")})
+            self._alerts = self._alerts[-50:]
+        self._desktop_toast("Trickster", text)
+
+    def _desktop_toast(self, title, text):
+        """A Windows notification. Best effort: silently does nothing anywhere else."""
+        if sys.platform != "win32":
+            return
+        try:
+            esc = lambda t: str(t).replace("'", "''").replace("<", "").replace(">", "").replace("&", "and")  # noqa: E731
+            ps = (
+                "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null;"
+                "$x = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02);"
+                f"$x.GetElementsByTagName('text').Item(0).AppendChild($x.CreateTextNode('{esc(title)}')) | Out-Null;"
+                f"$x.GetElementsByTagName('text').Item(1).AppendChild($x.CreateTextNode('{esc(text)}')) | Out-Null;"
+                "$id = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe';"
+                "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Show([Windows.UI.Notifications.ToastNotification]::new($x))")
+            subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps],
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def alerts_poll(self, since_id=0):
+        """Called every few seconds by the window. Checks for new codes, then returns any new alerts."""
+        now = datetime.now().timestamp()
+        if self.cloud.is_signed_in() and now - self._alert_last_scan > 8:
+            self._alert_last_scan = now
+            try:
+                hub = self._hub()
+                if hub.store.tables_ready():
+                    names = {c["id"]: c["name"] for c in hub.store.list_clients()}
+                    for r in hub.store.open_requests():
+                        if r["status"] == "received" and r["id"] not in self._alerted_codes:
+                            self._alerted_codes.add(r["id"])
+                            self._alert(f"{r['platform'].capitalize()} code arrived for {names.get(r['client_id'], 'a client')}.")
+            except Exception:  # noqa: BLE001
+                pass
+        with self._alert_lock:
+            return {"ok": True, "alerts": [a for a in self._alerts if a["id"] > int(since_id or 0)],
+                    "last_id": self._alert_seq}
+
+    def _client_profile_files(self):
+        try:
+            return {l["profile_id"] for l in self._hub().store.links()}
+        except Exception:  # noqa: BLE001
+            return set()
+
+    def health_run(self, scope="all"):
+        if self._health.get("running"):
+            return {"ok": True, "already": True}
+        files = self._profile_files()
+        if scope == "clients":
+            linked = self._client_profile_files()
+            files = [f for f in files if f.name in linked]
+        self._health = {"running": True, "done": 0, "total": len(files), "results": {}}
+
+        def work():
+            from concurrent.futures import ThreadPoolExecutor
+
+            def one(path):
+                try:
+                    data = json.loads(path.read_text())
+                    proxy = health.check_proxy(data)
+                    login = health.login_status(launcher.USER_DATA_ROOT / data.get("profile_id", path.stem))
+                    res = {"file": path.name, "id": data.get("profile_id", path.stem), "proxy": proxy, "login": login}
+                except Exception as e:  # noqa: BLE001
+                    res = {"file": path.name, "id": path.stem, "proxy": {"state": "failed", "message": str(e)[:100]}, "login": {}}
+                self._health["results"][path.name] = res
+                self._health["done"] += 1
+            try:
+                with ThreadPoolExecutor(max_workers=6) as pool:
+                    list(pool.map(one, files))
+                linked = self._client_profile_files()
+                for f, r in self._health["results"].items():
+                    if f not in linked:
+                        continue
+                    if r["proxy"]["state"] in ("failed", "mismatch"):
+                        self._alert(f"Proxy problem on {r['id']}: {r['proxy']['message']}")
+                    for app, st in (r.get("login") or {}).items():
+                        if st == "logged_out":
+                            self._alert(f"{r['id']} looks logged out of {app.capitalize()}.")
+            finally:
+                self._health["running"] = False
+        threading.Thread(target=work, daemon=True).start()
+        return {"ok": True, "total": len(files)}
+
+    def health_status(self):
+        h = self._health
+        return {"ok": True, "running": h.get("running", False), "done": h.get("done", 0), "total": h.get("total", 0),
+                "results": list(h.get("results", {}).values())}
+
+    def _backup_dir(self):
+        d = Path.home() / "Documents" / "Trickster backups"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def backup_profile(self, filename):
+        if filename in {e["file"] for e in self._runner.opened()}:
+            return {"ok": False, "message": "Close this profile first, then back it up."}
+        try:
+            out = backup.make_backup(filename, PROFILES_DIR, launcher.USER_DATA_ROOT, self._backup_dir())
+            return {"ok": True, "path": str(out)}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "message": str(e)}
+
+    def backup_all(self):
+        open_now = {e["file"] for e in self._runner.opened()}
+        done, skipped, failed = 0, 0, 0
+        for path in self._profile_files():
+            if path.name in open_now:
+                skipped += 1
+                continue
+            try:
+                backup.make_backup(path.name, PROFILES_DIR, launcher.USER_DATA_ROOT, self._backup_dir())
+                done += 1
+            except Exception:  # noqa: BLE001
+                failed += 1
+        return {"ok": True, "done": done, "skipped_open": skipped, "failed": failed, "folder": str(self._backup_dir())}
+
+    def backup_open_folder(self):
+        try:
+            os.startfile(str(self._backup_dir()))
+        except Exception:  # noqa: BLE001
+            pass
+        return {"ok": True}
+
+    def backup_restore(self, overwrite=False, path=None):
+        """Pick a backup file and restore it. Returns need_confirm if the profile already exists."""
+        if not path:
+            result = self.window.create_file_dialog(webview.OPEN_DIALOG, file_types=("Trickster backup (*.zip)",))
+            if not result:
+                return {"ok": False, "message": ""}
+            path = result[0] if isinstance(result, (list, tuple)) else result
+        try:
+            name = backup.restore_backup(path, PROFILES_DIR, launcher.USER_DATA_ROOT, overwrite=bool(overwrite))
+            return {"ok": True, "profile": name}
+        except FileExistsError as e:
+            return {"ok": False, "need_confirm": True, "path": str(path), "profile": str(e)}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "message": str(e)}
+
     def devices_setup_sql(self):
         return {"sql": device_agent.SETUP_SQL}
 
@@ -1674,8 +1873,44 @@ class Api:
             self.cloud.sign_in(email, password)
             self._start_agent()
             return {"ok": True, "message": f"Signed in as {email}"}
+        except MfaRequired as e:
+            return {"ok": False, "need_code": True, "message": str(e)}
         except Exception as e:
             return {"ok": False, "message": str(e)}
+
+    def cloud_sign_in_code(self, code):
+        try:
+            self.cloud.sign_in_with_code(code)
+            self._start_agent()
+            return {"ok": True, "message": "Signed in"}
+        except Exception as e:
+            return {"ok": False, "message": "That code did not work. Try the newest one."}
+
+    def mfa_status(self):
+        try:
+            return {"ok": True, "enabled": self.cloud.mfa_enabled()}
+        except Exception as e:
+            return {"ok": False, "message": str(e)}
+
+    def mfa_start(self):
+        try:
+            return {"ok": True, **self.cloud.mfa_start()}
+        except Exception as e:
+            return {"ok": False, "message": str(e)}
+
+    def mfa_finish(self, code):
+        try:
+            self.cloud.mfa_finish(code)
+            return {"ok": True, "message": "Two-step login is on."}
+        except Exception:
+            return {"ok": False, "message": "That code did not work. Try the newest one."}
+
+    def mfa_turn_off(self, code):
+        try:
+            self.cloud.mfa_turn_off(code)
+            return {"ok": True, "message": "Two-step login is off."}
+        except Exception:
+            return {"ok": False, "message": "That code did not work."}
 
     def cloud_sign_up(self, email, password):
         try:

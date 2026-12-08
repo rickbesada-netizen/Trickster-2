@@ -33,6 +33,17 @@ class FakeStore:
         return r
 
     def take_code(self, rid): return self.codes.pop(rid, None)
+    assigned, linked = None, None
+
+    def assignments(self): return [{"client_id": c, "user_id": u} for c, u in (self.assigned or [])]
+    def assign(self, c, u): self.assigned = (self.assigned or []) + [(c, u)]
+    def unassign(self, c, u): self.assigned = [x for x in (self.assigned or []) if x != (c, u)]
+    def links(self): return [{"client_id": c, "profile_id": p} for c, p in (self.linked or [])]
+    def link_profile(self, c, p): self.linked = (self.linked or []) + [(c, p)]
+    def unlink_profile(self, c, p): self.linked = [x for x in (self.linked or []) if x != (c, p)]
+    def set_access_until(self, c, when):
+        for cl in self.clients:
+            if cl["id"] == c: cl["access_until"] = when
     def audit(self, limit=15): return self.log
 
 
@@ -61,6 +72,47 @@ class HubTests(unittest.TestCase):
     def test_sql_has_allowed_apps_and_activity(self):
         for w in ("allowed_apps", "client_set_apps", "check_app_allowed", "'activity'"):
             self.assertIn(w, clients_hub.SETUP_SQL)
+
+    def test_staff_cannot_assign_but_admin_can(self):
+        cid = self.active_client()
+        staff = clients_hub.ClientsHub(self.store, "https://x.app", role="staff")
+        with self.assertRaisesRegex(ValueError, "owner or an admin"):
+            staff.assign(cid, "u2")
+        self.assertEqual(staff.status()["members"], [])
+        admin = clients_hub.ClientsHub(self.store, "https://x.app", role="admin",
+                                       people=lambda: [{"user_id": "u2", "email": "jo@x.com"}], me="u1")
+        admin.assign(cid, "u2")
+        st = admin.status()
+        self.assertEqual(st["clients"][0]["assigned"], ["u2"])
+        self.assertEqual(st["members"], [{"user_id": "u2", "name": "jo"}])
+        admin.assign(cid, "u2", on=False)
+        self.assertEqual(admin.status()["clients"][0]["assigned"], [])
+
+    def test_link_profiles_and_access_period(self):
+        cid = self.active_client()
+        self.hub.link_profile(cid, "profile_007")
+        self.assertEqual(self.hub.status()["clients"][0]["profiles"], ["profile_007"])
+        with self.assertRaises(ValueError):
+            self.hub.link_profile(cid, "  ")
+        self.hub.link_profile(cid, "profile_007", on=False)
+        self.assertEqual(self.hub.status()["clients"][0]["profiles"], [])
+        res = self.hub.set_access(cid, 30)
+        self.assertTrue(res["access_until"])
+        self.assertIsNone(self.hub.set_access(cid, 0)["access_until"])
+        with self.assertRaises(ValueError):
+            self.hub.set_access(cid, -5)
+
+    def test_consent_record_has_no_codes_and_names_staff(self):
+        cid = self.active_client()
+        self.store.clients[0].update(consent_name="Sam Smith", consent_at="2026-12-06T07:58:18+00:00",
+                                     consent_version="v2")
+        self.store.log = [{"client_id": cid, "action": "requested", "platform": "tiktok", "actor": "u9",
+                           "at": "2026-12-06T07:58:27+00:00"}]
+        hub = clients_hub.ClientsHub(self.store, "https://x.app",
+                                     people=lambda: [{"user_id": "u9", "email": "jo@x.com"}])
+        html = hub.consent_record(cid)
+        for w in ("Sam Smith", "v2", "requested", "Tiktok", "jo", "never stored"):
+            self.assertIn(w, html)
 
     def test_add_client_gives_private_link(self):
         res = self.hub.add_client("  Sam  ", "")
