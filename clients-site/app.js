@@ -157,8 +157,10 @@
       } else if (info.status === "active") {
         $("a-name").textContent = info.name;
         renderRequests(info.requests || []);
-        renderApps(info.known_apps, info.allowed_apps);
-        renderActivity(info.activity);
+        // Older database setup (before the new setup code is run): hide the two new sections.
+        $("apps").hidden = !info.known_apps;
+        $("activity").hidden = !info.known_apps;
+        if (info.known_apps) { renderApps(info.known_apps, info.allowed_apps); renderActivity(info.activity); }
         show("active");
         startPoll();
       } else {
