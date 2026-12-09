@@ -28,11 +28,20 @@ function seedToColor(seed) {
   return `rgb(${r},${g},${b})`;
 }
 
+function escapeHtml(text) {
+  return String(text || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
 function currentlyVisibleProfiles() {
   const q = searchInput.value.trim().toLowerCase();
   return allProfiles.filter(p => {
     if (activeGroupFilter !== null && p.group !== activeGroupFilter) return false;
-    if (q && !p.id.toLowerCase().includes(q)) return false;
+    if (q) {
+      // Search by profile NO. (exact), name, client or account.
+      if (/^\d+$/.test(q)) return String(p.number) === q;
+      const haystack = [p.id, p.client, p.account].join(' ').toLowerCase();
+      if (!haystack.includes(q)) return false;
+    }
     return true;
   });
 }
@@ -50,12 +59,16 @@ function renderRows(profiles) {
   profiles.forEach((p, i) => {
     const tr = document.createElement('tr');
     const groupHtml = p.group ? ` · <span class="group-tag">${p.group}</span>` : '';
+    const clientHtml = p.client || p.account
+      ? `<button class="client-line" data-client="${p.file}" title="Edit client details">👤 ${escapeHtml(p.client || 'No client')}${p.account ? ` · <span class="client-account">${escapeHtml(p.account)}</span>` : ''}</button>`
+      : `<button class="client-line client-line-empty" data-client="${p.file}">+ Add client</button>`;
     tr.innerHTML = `
       <td class="col-checkbox"><input type="checkbox" data-file="${p.file}" ${selectedFiles.has(p.file) ? 'checked' : ''} /></td>
       <td class="col-tag"><span class="row-tag" style="background:${seedToColor(p.canvas_seed)}">${p.number || (i + 1)}</span></td>
       <td>
         <button class="cell-title cell-title-btn" data-rename="${p.file}" title="Click to rename">${p.id} ✎</button>
         <div class="cell-sub">${p.os}${groupHtml}</div>
+        <div class="cell-sub">${clientHtml}</div>
       </td>
       <td class="cell-detail">${p.gpu || 'GPU unknown'}</td>
       <td class="cell-detail">${p.locale} · ${p.timezone}</td>
@@ -235,6 +248,12 @@ tbody.addEventListener('click', async (e) => {
   const renameFile = e.target.getAttribute('data-rename');
   if (renameFile) {
     openRenameModal(renameFile);
+    return;
+  }
+
+  const clientBtn = e.target.closest('[data-client]');
+  if (clientBtn) {
+    openClientModal(clientBtn.getAttribute('data-client'));
     return;
   }
 
@@ -611,6 +630,41 @@ document.getElementById('rename-save').addEventListener('click', async () => {
   const result = await window.pywebview.api.rename_profile(currentRenameFile, renameNameInput.value);
   setStatus(result.message, result.ok ? 'ok' : 'bad');
   closeRenameModal();
+  if (result.ok) await loadProfiles();
+});
+
+// --- Client details modal ---
+const clientModal = document.getElementById('client-modal');
+const clientModalSub = document.getElementById('client-modal-sub');
+const clientNameInput = document.getElementById('client-name');
+const clientAccountInput = document.getElementById('client-account');
+let currentClientFile = null;
+
+function openClientModal(file) {
+  const p = allProfiles.find(x => x.file === file);
+  if (!p) return;
+  currentClientFile = file;
+  clientModalSub.textContent = `Profile NO. ${p.number} · ${p.id}`;
+  clientNameInput.value = p.client || '';
+  clientAccountInput.value = p.account || '';
+  clientModal.hidden = false;
+  clientNameInput.focus();
+}
+
+function closeClientModal() {
+  clientModal.hidden = true;
+  currentClientFile = null;
+}
+
+document.getElementById('client-cancel').addEventListener('click', closeClientModal);
+clientModal.addEventListener('click', (e) => { if (e.target === clientModal) closeClientModal(); });
+
+document.getElementById('client-save').addEventListener('click', async () => {
+  if (!currentClientFile) return;
+  setStatus('Saving client details…', 'busy');
+  const result = await window.pywebview.api.set_client_info(currentClientFile, clientNameInput.value, clientAccountInput.value);
+  setStatus(result.message, result.ok ? 'ok' : 'bad');
+  closeClientModal();
   if (result.ok) await loadProfiles();
 });
 

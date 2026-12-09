@@ -832,3 +832,18 @@ body {
 .plan-table .act-line input.act-sec, .plan-table .act-line input.act-rep { width: 64px; }
 .plan-table .act-line input.act-text { flex: 1; min-width: 90px; }
 .act-line select { background: var(--input-bg, rgba(255,255,255,0.06)); color: inherit; border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; padding: 5px 6px; }
+
+/* Client details line under each profile's name */
+.client-line {
+  background: none;
+  border: 0;
+  padding: 0;
+  margin-top: 2px;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.client-line:hover { text-decoration: underline; }
+.client-line-empty { opacity: 0.6; }
+.client-account { opacity: 0.8; }

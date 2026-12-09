@@ -113,7 +113,7 @@
           <button class="btn btn-primary" id="btn-generate">+ Generate Profiles</button>
         </div>
         <div class="toolbar-right">
-          <input type="text" class="search-input" id="search-input" placeholder="Search profile title..." />
+          <input type="text" class="search-input" id="search-input" placeholder="Search NO., name, client or account..." />
         </div>
       </div>
 
@@ -368,6 +368,27 @@
       <div class="modal-actions">
         <button class="btn btn-ghost" id="bulk-cancel">Cancel</button>
         <button class="btn btn-primary" id="bulk-save">Assign proxies</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Client details -->
+  <div class="modal-overlay" id="client-modal" hidden>
+    <div class="modal" role="dialog" aria-labelledby="client-modal-title">
+      <h2 id="client-modal-title">Client details</h2>
+      <p class="modal-sub" id="client-modal-sub"></p>
+      <label class="field">
+        <span>Client name</span>
+        <input type="text" id="client-name" maxlength="120" placeholder="e.g. Sarah Jones" />
+      </label>
+      <label class="field">
+        <span>Account (email or username)</span>
+        <input type="text" id="client-account" maxlength="120" placeholder="e.g. sarah@gmail.com" />
+      </label>
+      <p class="modal-sub">Just for finding the right profile. Don't put passwords here — the profile remembers its own sign-ins.</p>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="client-cancel">Cancel</button>
+        <button class="btn btn-primary" id="client-save">Save</button>
       </div>
     </div>
   </div>

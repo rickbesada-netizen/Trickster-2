@@ -162,6 +162,23 @@ if getattr(sys, "frozen", False):
         pass  # if even this fails, just proceed without logging rather than crash startup
 
 
+
+def _os_label(user_agent: str) -> str:
+    """What the table shows under a profile's name. Checked in this order
+    because Android user agents also say "Linux" and iPad/iPhone ones also
+    say "Mac OS X"."""
+    ua = user_agent or ""
+    if "Android" in ua:
+        return "Android"
+    if "iPhone" in ua or "iPad" in ua:
+        return "iOS"
+    if "Macintosh" in ua:
+        return "macOS"
+    if "Linux" in ua or "X11" in ua:
+        return "Linux"
+    return "Windows"
+
+
 class Api:
     """Methods exposed to the frontend JS as window.pywebview.api.<method>()"""
 
@@ -204,7 +221,7 @@ class Api:
             "name": data.get("profile_id", path.stem),
             "file": path.name,
             "group": (data.get("group") or "").strip() or None,
-            "os": "macOS" if "Macintosh" in data.get("user_agent", "") else "Windows",
+            "os": _os_label(data.get("user_agent", "")),
             "locale": data.get("locale", ""),
             "timezone": data.get("timezone_id", ""),
             "proxy_configured": "your-proxy-host" not in data.get("proxy", {}).get("server", ""),
@@ -526,17 +543,42 @@ class Api:
                     "is_open": path.name in open_now,
                     "id": data.get("profile_id", path.stem),
                     "file": path.name,
-                    "os": "macOS" if "Macintosh" in data.get("user_agent", "") else "Windows",
+                    "os": _os_label(data.get("user_agent", "")),
                     "gpu": data.get("webgl_renderer", "").split(",")[0].replace("ANGLE (", ""),
                     "proxy_configured": "your-proxy-host" not in data.get("proxy", {}).get("server", ""),
                     "locale": data.get("locale", ""),
                     "timezone": data.get("timezone_id", ""),
                     "canvas_seed": data.get("canvas_seed", 0),
                     "group": (data.get("group") or "").strip() or None,
+                    "client": (data.get("client") or "").strip(),
+                    "account": (data.get("account") or "").strip(),
                 })
             except (json.JSONDecodeError, KeyError):
                 continue
         return profiles
+
+    # --- Client details ---
+    # Which client a profile belongs to, and the account (email/username) it's
+    # signed into. Stored as two plain fields on the profile's own JSON, so they
+    # sync with the profile like "group" does. Passwords are never stored here;
+    # the browser keeps its own sign-ins in the profile's user_data folder.
+
+    def set_client_info(self, filename, client, account):
+        path = PROFILES_DIR / filename
+        if not path.exists():
+            return {"ok": False, "message": "Profile not found"}
+        try:
+            data = json.loads(path.read_text())
+        except (json.JSONDecodeError, OSError) as e:
+            return {"ok": False, "message": f"Couldn't read profile: {e}"}
+        for key, value in (("client", client), ("account", account)):
+            value = (value or "").strip()[:120]
+            if value:
+                data[key] = value
+            else:
+                data.pop(key, None)
+        path.write_text(json.dumps(data, indent=2))
+        return {"ok": True, "message": self._auto_push("Client details saved")}
 
     # --- Groups ---
     # A group is nothing more than a free-text "group" field stored on

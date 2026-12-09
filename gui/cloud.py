@@ -40,6 +40,7 @@ from supabase import create_client, Client, ClientOptions
 
 SESSION_BUCKET = "profile-sessions"
 MACHINE_MARKER = ".trickster_machine"
+SAVED_AT_MARKER = ".trickster_saved_at"
 
 
 def machine_id() -> str:
@@ -61,6 +62,40 @@ _SESSION_EXCLUDE_DIRS = {
     "Cache", "Code Cache", "GPUCache", "DawnCache", "DawnWebGPUCache",
     "GrShaderCache", "ShaderCache", "blob_storage",
 }
+
+
+_COOKIE_FILES = ("Network/Cookies", "Cookies")
+
+
+def _local_logins_are_newer(zf, names, default_dir: Path) -> bool:
+    """True when this computer's cookie file was written after the cloud copy
+    was saved, so restoring the cloud copy would roll the logins back."""
+    local_time = None
+    for rel in _COOKIE_FILES:
+        f = Path(default_dir) / rel
+        if f.exists():
+            try:
+                local_time = max(local_time or 0, f.stat().st_mtime)
+            except OSError:
+                pass
+    if local_time is None:
+        return False  # nothing saved here yet - the cloud copy can only help
+    cloud_time = None
+    if SAVED_AT_MARKER in names:
+        try:
+            cloud_time = float(zf.read(SAVED_AT_MARKER).decode("utf-8", "replace"))
+        except (ValueError, KeyError):
+            cloud_time = None
+    if cloud_time is None:
+        # Older saves have no marker: use the time on the zipped cookie file.
+        for rel in _COOKIE_FILES:
+            if rel in names:
+                cloud_time = time.mktime(zf.getinfo(rel).date_time + (0, 0, -1))
+                break
+    if cloud_time is None:
+        return True  # cloud copy has no cookies at all; don't touch the local ones
+    # Zip times are only accurate to 2 seconds.
+    return local_time > cloud_time + 2
 
 
 def _zip_session_dir(default_dir: Path, zip_path: Path):
@@ -443,6 +478,7 @@ class CloudSync:
                     if local_state.exists():
                         zf.write(local_state, "Local State")
                     zf.writestr(MACHINE_MARKER, machine_id())
+                    zf.writestr(SAVED_AT_MARKER, str(time.time()))
                 size_kb = zip_path.stat().st_size / 1024
                 storage_path = f"{self.org_id}/{profile_id}.zip"
                 client.storage.from_(SESSION_BUCKET).upload(
@@ -502,8 +538,17 @@ class CloudSync:
                         print(f"[cloud] pull_session: {profile_id} was saved on another computer - "
                               "not copying its raw files here (logins come from the portable session instead).")
                         return
+                    if _local_logins_are_newer(zf, names, default_dir):
+                        # This computer's own saved logins are newer than the cloud
+                        # copy (e.g. the last close didn't finish uploading, or the
+                        # cookie file was still locked when it was zipped). Copying
+                        # the older cloud files over them is what signed people out
+                        # every time they reopened a profile - so keep the local ones.
+                        print(f"[cloud] pull_session: {profile_id} - logins on this computer are newer "
+                              "than the cloud copy, keeping them.")
+                        return
                     for member in names:
-                        if member == MACHINE_MARKER:
+                        if member in (MACHINE_MARKER, SAVED_AT_MARKER):
                             continue
                         # "Local State" is stored at the zip's top level
                         # (see push_session) and belongs at the root of
