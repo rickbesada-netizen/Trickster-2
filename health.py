@@ -119,3 +119,55 @@ def login_status(user_data_dir, now=None):
         return out
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+# Google ends a sign-in that hasn't been used for a while, even though the
+# cookies themselves say they last for a year or more. So a profile that is
+# signed in but hasn't been opened for this many days is flagged early.
+GOOGLE_STALE_DAYS = 14
+
+
+def google_signin(user_data_dir, now=None):
+    """How this profile's Google sign-in looks, read from its saved files
+    without opening it. Returns {"state", "last_used"}:
+      none        - no Google sign-in saved in this profile
+      signed_in   - signed in and used recently
+      getting_old - signed in, but not used for GOOGLE_STALE_DAYS or more;
+                    open it soon or Google may sign it out
+      expired     - the saved sign-in has run out; sign in again
+      unknown     - can't tell (profile is open right now, or never opened)
+    last_used is the last time the browser used any of its cookies (unix
+    seconds), or None."""
+    now = time.time() if now is None else now
+    db = _cookie_db(user_data_dir)
+    if db is None:
+        return {"state": "unknown", "last_used": None}
+    tmp = Path(tempfile.mkdtemp(prefix="trk_cookies_"))
+    try:
+        copy = tmp / "c.db"
+        try:
+            shutil.copyfile(db, copy)
+        except OSError:
+            return {"state": "unknown", "last_used": None}
+        try:
+            con = sqlite3.connect(str(copy))
+            try:
+                (last,) = con.execute("select max(last_access_utc) from cookies").fetchone()
+                rows = con.execute(
+                    "select expires_utc from cookies where host_key like '%google.com' "
+                    "and name in ('SID', '__Secure-1PSID')").fetchall()
+            finally:
+                con.close()
+        except sqlite3.Error:
+            return {"state": "unknown", "last_used": None}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    last_used = (last / 1_000_000 - _CHROME_EPOCH_OFFSET) if last else None
+    if not rows:
+        return {"state": "none", "last_used": last_used}
+    alive = any(exp == 0 or (exp / 1_000_000 - _CHROME_EPOCH_OFFSET) > now for (exp,) in rows)
+    if not alive:
+        return {"state": "expired", "last_used": last_used}
+    if last_used is not None and now - last_used >= GOOGLE_STALE_DAYS * 86400:
+        return {"state": "getting_old", "last_used": last_used}
+    return {"state": "signed_in", "last_used": last_used}

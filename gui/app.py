@@ -16,12 +16,14 @@ import base64
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.request
 import zipfile
 from datetime import datetime
@@ -31,7 +33,7 @@ import webview
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 sys.path.insert(0, str(Path(__file__).parent))
-from cloud import CloudSync, MfaRequired
+from cloud import CloudSync, MfaRequired, machine_id
 import profile_pools
 import bulk_proxy
 import app_api
@@ -552,10 +554,64 @@ class Api:
                     "group": (data.get("group") or "").strip() or None,
                     "client": (data.get("client") or "").strip(),
                     "account": (data.get("account") or "").strip(),
+                    "google": self._google_status(data.get("profile_id", path.stem)),
+                    "home_elsewhere": self._home_elsewhere(data),
                 })
             except (json.JSONDecodeError, KeyError):
                 continue
         return profiles
+
+    # --- Staying signed in ---
+    # Google ends a sign-in when a profile sits unused for weeks, or turns up
+    # on a different computer. Two things help avoid that: showing which
+    # profiles are getting old (so they get opened in time), and a "home
+    # computer" per profile, so it isn't opened somewhere else by accident.
+
+    def _google_status(self, profile_id):
+        cache = self.__dict__.setdefault("_google_cache", {})
+        udd = launcher.USER_DATA_ROOT / profile_id
+        db = health._cookie_db(udd)
+        if db is None:
+            return {"state": "unknown", "last_used": None}
+        try:
+            key = db.stat().st_mtime
+        except OSError:
+            return {"state": "unknown", "last_used": None}
+        hit = cache.get(profile_id)
+        # Re-read when the file changed, or at least hourly so "getting old" appears on time.
+        if hit and hit[0] == key and time.time() - hit[1] < 3600:
+            return hit[2]
+        status = health.google_signin(udd)
+        if status["state"] != "unknown":
+            cache[profile_id] = (key, time.time(), status)
+        return status
+
+    def _home_elsewhere(self, data):
+        """Name of this profile's home computer if it's a different one, else None."""
+        home = data.get("home_computer") or {}
+        if home.get("id") and home["id"] != machine_id():
+            return home.get("name") or "another computer"
+        return None
+
+    def _claim_home(self, path, data):
+        """First launch on a computer makes it the profile's home computer."""
+        if (data.get("home_computer") or {}).get("id"):
+            return
+        data["home_computer"] = {"id": machine_id(), "name": platform.node() or "this computer"}
+        try:
+            path.write_text(json.dumps(data, indent=2))
+        except OSError:
+            pass
+
+    def set_home_here(self, filename):
+        path = PROFILES_DIR / filename
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, json.JSONDecodeError):
+            return {"ok": False, "message": "Profile not found"}
+        data["home_computer"] = {"id": machine_id(), "name": platform.node() or "this computer"}
+        path.write_text(json.dumps(data, indent=2))
+        return {"ok": True, "message": self._auto_push("This computer is now its home computer")}
 
     # --- Client details ---
     # Which client a profile belongs to, and the account (email/username) it's
@@ -846,10 +902,21 @@ class Api:
             return {"ok": False, "message": f"Generation failed: {e}"}
         return {"ok": True, "message": self._auto_push(message)}
 
-    def launch_profile(self, filename, check_mode=False):
+    def launch_profile(self, filename, check_mode=False, force=False):
         profile_path = PROFILES_DIR / filename
         if not profile_path.exists():
             return {"ok": False, "message": f"Profile not found: {filename}"}
+        try:
+            data = json.loads(profile_path.read_text())
+        except (OSError, json.JSONDecodeError):
+            data = {}
+        home = self._home_elsewhere(data)
+        if home and not force:
+            return {"ok": False, "needs_confirm": True, "home": home,
+                    "message": f"{filename} is set up on {home}. Opening it on this computer can make "
+                               "Google and other sites sign it out."}
+        if not home:
+            self._claim_home(profile_path, data)
 
         # Position in the same sorted list the table uses, so the badge
         # shown on the actual browser window matches the "NO." column
@@ -875,8 +942,16 @@ class Api:
         paths, problems = bulk_proxy.resolve_many(text, self._profile_files())
         if not paths:
             return {"ok": False, "message": problems[0] if problems else "Type a profile NO. first, like 14 or 3-8"}
-        opened, already, failed = [], [], []
+        opened, already, failed, elsewhere = [], [], [], []
         for path in paths:
+            try:
+                data = json.loads(path.read_text())
+            except (OSError, json.JSONDecodeError):
+                data = {}
+            if self._home_elsewhere(data):
+                elsewhere.append(path.stem)
+                continue
+            self._claim_home(path, data)
             try:
                 entry = self._runner.start(path, source="gui", with_cdp=False)
             except Exception as e:
@@ -888,10 +963,14 @@ class Api:
             bits.append(f"Opening {len(opened)} profile(s)")
         if already:
             bits.append(f"{len(already)} already open")
+        if elsewhere:
+            bits.append(f"skipped {len(elsewhere)} set up on another computer (open those one at a time)")
         if problems:
             bits.append(f"skipped: {'; '.join(problems)}")
         if failed:
             bits.append(f"failed: {'; '.join(failed)}")
+        if not bits:
+            bits.append("Nothing opened")
         return {"ok": bool(opened or already), "message": ", ".join(bits) + ".", "opened": opened}
 
     def open_files(self):

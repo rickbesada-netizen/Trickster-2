@@ -847,3 +847,11 @@ body {
 .client-line:hover { text-decoration: underline; }
 .client-line-empty { opacity: 0.6; }
 .client-account { opacity: 0.8; }
+
+/* Sign-in status line under each profile */
+.signin-line { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 3px; }
+.signin-badge { font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid currentColor; }
+.signin-ok { color: var(--accent); }
+.signin-warn { color: #e8b04b; }
+.signin-bad { color: #ef6b6b; }
+.signin-used { font-size: 11px; opacity: 0.7; }

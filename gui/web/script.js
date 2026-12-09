@@ -11,6 +11,7 @@ const searchInput = document.getElementById('search-input');
 let allProfiles = [];
 let allGroups = [];
 let activeGroupFilter = null;  // null = "All Profiles"
+let attentionFilter = false;   // true = only profiles whose sign-in needs attention
 let selectedFiles = new Set();
 
 function setStatus(text, mode) {
@@ -32,10 +33,52 @@ function escapeHtml(text) {
   return String(text || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+// Sign-in status: read from each profile's saved files, without opening it.
+function needsAttention(p) {
+  const st = p.google && p.google.state;
+  return st === 'getting_old' || st === 'expired';
+}
+
+function lastUsedText(ts) {
+  if (!ts) return '';
+  const days = Math.floor((Date.now() / 1000 - ts) / 86400);
+  if (days <= 0) return 'used today';
+  if (days === 1) return 'used yesterday';
+  if (days < 14) return `used ${days} days ago`;
+  const weeks = Math.floor(days / 7);
+  return `used ${weeks} weeks ago`;
+}
+
+function signinHtml(p) {
+  const g = p.google || {};
+  const used = lastUsedText(g.last_used);
+  const labels = {
+    signed_in: ['ok', 'Google: signed in'],
+    getting_old: ['warn', 'Google: open soon'],
+    expired: ['bad', 'Google: signed out'],
+  };
+  const parts = [];
+  if (labels[g.state]) {
+    const [cls, text] = labels[g.state];
+    parts.push(`<span class="signin-badge signin-${cls}" title="${g.state === 'getting_old' ? 'Not used for 2+ weeks. Open it and browse for a minute so Google keeps it signed in.' : ''}">${text}</span>`);
+  }
+  if (used) parts.push(`<span class="signin-used">${used}</span>`);
+  if (p.home_elsewhere) parts.push(`<span class="signin-badge signin-warn" title="This profile's home computer is ${escapeHtml(p.home_elsewhere)}">🖥 ${escapeHtml(p.home_elsewhere)}</span>`);
+  return parts.length ? `<div class="cell-sub signin-line">${parts.join(' ')}</div>` : '';
+}
+
+function updateAttentionNav() {
+  const n = allProfiles.filter(needsAttention).length;
+  const el = document.getElementById('attention-count');
+  if (el) el.textContent = n;
+  return n;
+}
+
 function currentlyVisibleProfiles() {
   const q = searchInput.value.trim().toLowerCase();
   return allProfiles.filter(p => {
     if (activeGroupFilter !== null && p.group !== activeGroupFilter) return false;
+    if (attentionFilter && !needsAttention(p)) return false;
     if (q) {
       // Search by profile NO. (exact), name, client or account.
       if (/^\d+$/.test(q)) return String(p.number) === q;
@@ -69,6 +112,7 @@ function renderRows(profiles) {
         <button class="cell-title cell-title-btn" data-rename="${p.file}" title="Click to rename">${p.id} ✎</button>
         <div class="cell-sub">${p.os}${groupHtml}</div>
         <div class="cell-sub">${clientHtml}</div>
+        ${signinHtml(p)}
       </td>
       <td class="cell-detail">${p.gpu || 'GPU unknown'}</td>
       <td class="cell-detail">${p.locale} · ${p.timezone}</td>
@@ -100,7 +144,13 @@ async function loadProfiles() {
   allProfiles = await window.pywebview.api.list_profiles();
   countLabel.textContent = `${allProfiles.length} profile${allProfiles.length === 1 ? '' : 's'}`;
   applyFilters();
-  setStatus('Ready.', '');
+  const attention = updateAttentionNav();
+  if (attention && !loadProfiles.reminded) {
+    loadProfiles.reminded = true;
+    setStatus(`${attention} signed-in profile${attention === 1 ? '' : 's'} need opening soon to stay signed in. See "Needs attention".`, 'bad');
+  } else {
+    setStatus('Ready.', '');
+  }
 }
 
 searchInput.addEventListener('input', applyFilters);
@@ -140,8 +190,21 @@ async function loadGroups() {
   }
 }
 
+const attentionNav = document.getElementById('attention-filter');
+attentionNav.addEventListener('click', (e) => {
+  e.preventDefault();
+  activeGroupFilter = null;
+  attentionFilter = true;
+  groupFilterAll.classList.remove('active');
+  groupsList.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
+  attentionNav.classList.add('active');
+  applyFilters();
+});
+
 groupFilterAll.addEventListener('click', (e) => {
   e.preventDefault();
+  attentionFilter = false;
+  attentionNav.classList.remove('active');
   activeGroupFilter = null;
   groupFilterAll.classList.add('active');
   groupsList.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
@@ -153,6 +216,8 @@ groupsList.addEventListener('click', async (e) => {
   if (groupLink) {
     e.preventDefault();
     activeGroupFilter = groupLink.getAttribute('data-group');
+    attentionFilter = false;
+    attentionNav.classList.remove('active');
     groupFilterAll.classList.remove('active');
     groupsList.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
     groupLink.classList.add('active');
@@ -279,7 +344,17 @@ tbody.addEventListener('click', async (e) => {
   if (!file) return;
 
   setStatus(`Launching ${file}…`, 'busy');
-  const result = await window.pywebview.api.launch_profile(file, Boolean(checkFile));
+  let result = await window.pywebview.api.launch_profile(file, Boolean(checkFile));
+  if (result.needs_confirm) {
+    // This profile was set up on another computer. Opening it here can sign it out.
+    const go = confirm(`This profile is set up on ${result.home}.\n\nOpening it on this computer can make Google and other sites sign it out. Open it here anyway?`);
+    if (!go) { setStatus('Not opened.', ''); return; }
+    if (confirm(`Make this computer its home computer from now on?\n\nChoose OK only if this profile is moving here for good. Choose Cancel to open it here just this once.`)) {
+      await window.pywebview.api.set_home_here(file);
+      await loadProfiles();
+    }
+    result = await window.pywebview.api.launch_profile(file, Boolean(checkFile), true);
+  }
   setStatus(result.message, result.ok ? 'ok' : 'bad');
   refreshOpenState();
 });
@@ -299,7 +374,9 @@ async function refreshOpenState() {
   document.getElementById('open-count').textContent = openSet.size ? `${openSet.size} open` : '';
   if (key === lastOpenKey) return;
   lastOpenKey = key;
+  const closedSome = allProfiles.some(p => p.is_open && !openSet.has(p.file));
   allProfiles.forEach(p => { p.is_open = openSet.has(p.file); });
+  if (closedSome) { loadProfiles(); return; }  // pick up fresh sign-in status
   applyFilters();
 }
 setInterval(refreshOpenState, 2500);
