@@ -65,6 +65,25 @@ class MoreApiTests(unittest.TestCase):
         self.assertEqual(r["list"][0]["logins"]["youtube"], "unknown")
         self.assertEqual(self.call("profile-logins", no=2)["total"], 1)
 
+    def test_profile_logins_from_cloud(self):
+        import time
+        pid = self.files()[0].stem
+
+        class Cloud:
+            calls = []
+            def is_signed_in(self): return True
+            def login_cookies(self, ids, cache):
+                Cloud.calls.append((list(ids), cache))
+                return {pid: [(".google.com", "SID", time.time() + 99), (".tiktok.com", "sessionid", time.time() - 99)]}
+        self.runner._cloud = lambda: Cloud()
+        r = self.call("profile-logins")
+        one = r["list"][0]
+        self.assertEqual((one["logins"]["youtube"], one["logins"]["tiktok"], one["logins"]["x"]), ("logged_in", "logged_out", "logged_out"))
+        self.assertEqual(one["cloud_only"], ["youtube"])
+        self.assertEqual(r["list"][1]["logins"]["youtube"], "unknown")
+        self.assertEqual(r["cloud_checked"], 1)
+        self.assertTrue(str(Cloud.calls[0][1]).endswith("cloud_logins_cache.json"))
+
     def test_cannot_change_an_open_profile(self):
         pid = self.files()[0].stem; self.runner.open_ids.add(pid)
         for route in ("profile-delete", "profile-random-fingerprint-configuration", "profile-clear-cache"):

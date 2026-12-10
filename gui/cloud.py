@@ -621,6 +621,52 @@ class CloudSync:
                 pass
         return cookies
 
+    def login_cookies(self, profile_ids, cache_path=None, workers: int = 16):
+        """The saved logins (cookie domain, name and expiry only, never values) of each profile's portable
+        session in the cloud: {profile_id: [(domain, name, expires), ...]}. Downloads only sessions that
+        changed since the last call, remembered in cache_path. Profiles with nothing saved are left out."""
+        if not self.is_signed_in():
+            return {}
+        cache = {}
+        if cache_path:
+            try:
+                cache = json.loads(Path(cache_path).read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                cache = {}
+        bucket = self._get_client().storage.from_(SESSION_BUCKET)
+        listed, offset = {}, 0
+        while True:
+            page = bucket.list(self.org_id, {"limit": 1000, "offset": offset}) or []
+            for f in page:
+                nm = f.get("name") or ""
+                if nm.endswith(".state.json"):
+                    listed[nm[:-len(".state.json")]] = str(f.get("updated_at") or f.get("created_at") or "")
+            if len(page) < 1000:
+                break
+            offset += 1000
+        want = [pid for pid in profile_ids if pid in listed]
+        todo = [pid for pid in want if (cache.get(pid) or {}).get("v") != listed[pid]]
+
+        def fetch(pid):
+            try:
+                data = json.loads(bucket.download(self._state_path(pid)).decode("utf-8"))
+                rows = [(c.get("domain"), c.get("name"), c.get("expires")) for c in data.get("cookies") or []]
+                return pid, {"v": listed[pid], "rows": rows}
+            except Exception:  # noqa: BLE001
+                return pid, None
+        if todo:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
+                for pid, val in ex.map(fetch, todo):
+                    if val is not None:
+                        cache[pid] = val
+        if cache_path and todo:
+            try:
+                Path(cache_path).write_text(json.dumps(cache), encoding="utf-8")
+            except Exception:  # noqa: BLE001
+                pass
+        return {pid: cache[pid]["rows"] for pid in want if pid in cache}
+
     # --- Team management ---
 
     def list_members(self):

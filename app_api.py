@@ -715,6 +715,15 @@ class LocalApi:
         paths = self._refs_from(body, "profile_id", "profile_ids", "no", "nos") if any(
             k in body for k in ("profile_id", "profile_ids", "no", "nos")) else self._files()
         rows = []
+        # Logins saved in Trickster's cloud (made on another computer, or newer than this PC's copy)
+        cloud_rows, cloud_note = {}, None
+        try:
+            cloud = self.runner._cloud() if getattr(self.runner, "_cloud", None) else None
+            if cloud is not None and cloud.is_signed_in():
+                root = self.user_data_root.parent if self.user_data_root else self._dir()
+                cloud_rows = cloud.login_cookies([self._pid(p_) for p_ in paths], root / "cloud_logins_cache.json")
+        except Exception as e:  # noqa: BLE001
+            cloud_note = f"Couldn't read the cloud logins: {str(e)[:150]}"
         for no, path in enumerate(self._files(), 1):
             if path not in paths:
                 continue
@@ -730,10 +739,23 @@ class LocalApi:
                     logins = None
             if logins is None:
                 logins = health.platform_logins(self._udd(path))
+            d["cloud_only"] = []
+            if pid in cloud_rows:
+                cl = health.platform_logins(None, cookies=[{"domain": a, "name": b, "expires": c}
+                                                           for a, b, c in cloud_rows[pid]])
+                for plat, st in cl.items():
+                    if st == "logged_in" and logins.get(plat) != "logged_in":
+                        logins[plat] = "logged_in"
+                        d["cloud_only"].append(plat)
+                    elif logins.get(plat) == "unknown":
+                        logins[plat] = st
             d["logins"] = logins
             d["is_open"] = self.runner.is_open(pid)
             rows.append(d)
-        return {"list": rows, "total": len(rows)}
+        out = {"list": rows, "total": len(rows), "cloud_checked": len(cloud_rows)}
+        if cloud_note:
+            out["cloud_error"] = cloud_note
+        return out
 
     def profile_get_cookies(self, body):
         path = self.resolve_one(body)
