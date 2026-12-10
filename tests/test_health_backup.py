@@ -57,6 +57,20 @@ class CookieTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             self.assertEqual(health.login_status(d)["tiktok"], "unknown")
 
+    def test_platform_logins(self):
+        future = int((time.time() + 86400 + 11644473600) * 1_000_000)
+        past = int((time.time() - 86400 + 11644473600) * 1_000_000)
+        with tempfile.TemporaryDirectory() as d:
+            self.make(d, [(".youtube.com", "LOGIN_INFO", future), (".facebook.com", "c_user", past),
+                          ("www.instagram.com", "sessionid", 0), (".notx.com", "auth_token", future)])
+            r = health.platform_logins(d)
+            self.assertEqual(r, {"youtube": "logged_in", "tiktok": "logged_out", "instagram": "logged_in",
+                                 "x": "logged_out", "facebook": "logged_out"})
+        live = [{"domain": ".tiktok.com", "name": "sessionid", "expires": time.time() + 99},
+                {"domain": ".twitter.com", "name": "auth_token", "expires": -1}]
+        r = health.platform_logins(None, cookies=live)
+        self.assertEqual((r["tiktok"], r["x"], r["youtube"]), ("logged_in", "logged_in", "logged_out"))
+
 
 class BackupTests(unittest.TestCase):
     def setUp(self):

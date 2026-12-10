@@ -171,3 +171,63 @@ def google_signin(user_data_dir, now=None):
     if last_used is not None and now - last_used >= GOOGLE_STALE_DAYS * 86400:
         return {"state": "getting_old", "last_used": last_used}
     return {"state": "signed_in", "last_used": last_used}
+
+
+# platform -> list of (cookie domain, cookie names that mean "signed in"); any match counts
+PLATFORM_COOKIES = {
+    "youtube": [("google.com", ("SID", "__Secure-1PSID")), ("youtube.com", ("LOGIN_INFO",))],
+    "tiktok": [("tiktok.com", ("sessionid", "sid_tt"))],
+    "instagram": [("instagram.com", ("sessionid",))],
+    "x": [("x.com", ("auth_token",)), ("twitter.com", ("auth_token",))],
+    "facebook": [("facebook.com", ("c_user",))],
+}
+
+
+def _platform_states(rows, now):
+    """rows: (host_key, name, expires_unix_or_None). None/0 expiry = session cookie (alive)."""
+    out = {}
+    for plat, specs in PLATFORM_COOKIES.items():
+        seen = alive = False
+        for host, name, exp in rows:
+            host = (host or "").lstrip(".").lower()
+            for domain, names in specs:
+                if name in names and (host == domain or host.endswith("." + domain)):
+                    seen = True
+                    if not exp or exp > now:
+                        alive = True
+        out[plat] = "logged_in" if alive else "logged_out"
+    return out
+
+
+def platform_logins(user_data_dir, now=None, cookies=None):
+    """Which of YouTube, TikTok, Instagram, X and Facebook this profile is signed into:
+    {"youtube": "logged_in"|"logged_out"|"unknown", ...}. Reads only cookie names and expiry
+    dates, never values. Pass `cookies` (a running browser's cookie list) to read those instead
+    of the saved file, which is locked while the profile is open."""
+    now = time.time() if now is None else now
+    if cookies is not None:
+        rows = [(c.get("domain"), c.get("name"), (c.get("expires") if (c.get("expires") or -1) > 0 else None))
+                for c in cookies]
+        return _platform_states(rows, now)
+    db = _cookie_db(user_data_dir)
+    if db is None:
+        return {p: "unknown" for p in PLATFORM_COOKIES}
+    tmp = Path(tempfile.mkdtemp(prefix="trk_cookies_"))
+    try:
+        copy = tmp / "c.db"
+        try:
+            shutil.copyfile(db, copy)
+        except OSError:
+            return {p: "unknown" for p in PLATFORM_COOKIES}
+        try:
+            con = sqlite3.connect(str(copy))
+            try:
+                raw = con.execute("select host_key, name, expires_utc from cookies").fetchall()
+            finally:
+                con.close()
+        except sqlite3.Error:
+            return {p: "unknown" for p in PLATFORM_COOKIES}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    rows = [(h, n, (e / 1_000_000 - _CHROME_EPOCH_OFFSET) if e else None) for h, n, e in raw]
+    return _platform_states(rows, now)

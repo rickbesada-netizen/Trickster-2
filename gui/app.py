@@ -227,6 +227,8 @@ class Api:
             "locale": data.get("locale", ""),
             "timezone": data.get("timezone_id", ""),
             "proxy_configured": "your-proxy-host" not in data.get("proxy", {}).get("server", ""),
+            "client": (data.get("client") or "").strip() or None,
+            "account": (data.get("account") or "").strip() or None,
         }
 
     def _start_api_server(self):

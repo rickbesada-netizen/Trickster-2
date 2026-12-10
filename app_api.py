@@ -708,6 +708,33 @@ class LocalApi:
             raise ApiError(1000, str(done["error"]))
         return out.get("v")
 
+    def profile_logins(self, body):
+        """Every profile (or the ones named) with the social platforms it is signed into, read from
+        cookie names and expiry dates only. Open profiles are read from their running browser."""
+        import health
+        paths = self._refs_from(body, "profile_id", "profile_ids", "no", "nos") if any(
+            k in body for k in ("profile_id", "profile_ids", "no", "nos")) else self._files()
+        rows = []
+        for no, path in enumerate(self._files(), 1):
+            if path not in paths:
+                continue
+            d = self._describe(path, no)
+            if not d:
+                continue
+            pid = self._pid(path)
+            logins = None
+            if self.runner.is_open(pid):
+                try:
+                    logins = health.platform_logins(None, cookies=self._on_page(path, lambda ctx: ctx.cookies()))
+                except Exception:  # noqa: BLE001  (busy browser: fall back to the saved file)
+                    logins = None
+            if logins is None:
+                logins = health.platform_logins(self._udd(path))
+            d["logins"] = logins
+            d["is_open"] = self.runner.is_open(pid)
+            rows.append(d)
+        return {"list": rows, "total": len(rows)}
+
     def profile_get_cookies(self, body):
         path = self.resolve_one(body)
         return {"cookies": self._on_page(path, lambda ctx: ctx.cookies())}
@@ -856,6 +883,7 @@ class LocalApi:
         "group-update": "group_update",
         "group-delete": "group_delete",
         "profile-update-groups-in-batches": "profile_update_groups",
+        "profile-logins": "profile_logins",
         "profile-get-cookies": "profile_get_cookies",
         "profile-update-cookies": "profile_update_cookies",
         "profile-clear-cache": "profile_clear_cache",

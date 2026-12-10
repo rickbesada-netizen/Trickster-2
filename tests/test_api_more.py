@@ -49,6 +49,22 @@ class MoreApiTests(unittest.TestCase):
         self.assertEqual(self.call("empty-recycle-bin")["removed"], 2)
         self.assertFalse((self.udd / d["deleted"][0]).exists())
 
+    def test_profile_logins(self):
+        import sqlite3, time
+        fut = int((time.time() + 86400 + 11644473600) * 1_000_000)
+        pid = self.files()[1].stem
+        net = self.udd / pid / "Default" / "Network"; net.mkdir(parents=True)
+        con = sqlite3.connect(str(net / "Cookies"))
+        con.execute("create table cookies(host_key text, name text, expires_utc integer)")
+        con.executemany("insert into cookies values(?,?,?)", [(".google.com", "SID", fut), (".x.com", "auth_token", fut)])
+        con.commit(); con.close()
+        r = self.call("profile-logins")
+        self.assertEqual(r["total"], 3)
+        two = r["list"][1]["logins"]
+        self.assertEqual((two["youtube"], two["x"], two["tiktok"]), ("logged_in", "logged_in", "logged_out"))
+        self.assertEqual(r["list"][0]["logins"]["youtube"], "unknown")
+        self.assertEqual(self.call("profile-logins", no=2)["total"], 1)
+
     def test_cannot_change_an_open_profile(self):
         pid = self.files()[0].stem; self.runner.open_ids.add(pid)
         for route in ("profile-delete", "profile-random-fingerprint-configuration", "profile-clear-cache"):
