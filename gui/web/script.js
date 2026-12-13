@@ -2045,7 +2045,11 @@ let androidTimer = null;
 
 async function refreshAndroid() {
   const st = await window.pywebview.api.android_status();
-  document.getElementById('android-message').textContent = st.message || '';
+  const job = await window.pywebview.api.android_job();
+  const msg = job.running || job.message ? job.message : (st.message || '');
+  document.getElementById('android-message').textContent = msg;
+  document.getElementById('android-new').disabled = Boolean(job.running) || !st.installed;
+  if (job.running && androidTimer) { clearInterval(androidTimer); androidTimer = setInterval(refreshAndroid, 1500); }
   document.getElementById('android-get-studio').hidden = Boolean(st.installed);
   document.getElementById('android-phones').innerHTML = (st.phones || []).map(ph => `
     <div class="android-row">
@@ -2053,7 +2057,8 @@ async function refreshAndroid() {
       <span class="android-state ${ph.running ? 'on' : ''}">${ph.running ? 'On' : 'Off'}</span>
       ${ph.running
         ? `<button class="btn btn-ghost btn-small" data-android-stop="${escapeHtml(ph.name)}">Turn off</button>`
-        : `<button class="btn btn-primary btn-small" data-android-start="${escapeHtml(ph.name)}">Start</button>`}
+        : `<button class="btn btn-primary btn-small" data-android-start="${escapeHtml(ph.name)}">Start</button>
+           <button class="btn btn-ghost btn-small" data-android-delete="${escapeHtml(ph.name)}" title="Delete this phone">🗑</button>`}
     </div>`).join('');
 }
 
@@ -2075,6 +2080,14 @@ document.getElementById('android-get-studio').addEventListener('click', () => wi
 document.getElementById('android-phones').addEventListener('click', async (e) => {
   const startName = e.target.getAttribute('data-android-start');
   const stopName = e.target.getAttribute('data-android-stop');
+  const deleteName = e.target.getAttribute('data-android-delete');
+  if (deleteName) {
+    if (!confirm(`Delete ${deleteName}? Its apps, sign-ins and files are removed for good.`)) return;
+    const res = await window.pywebview.api.android_delete(deleteName);
+    document.getElementById('android-message').textContent = res.message;
+    refreshAndroid();
+    return;
+  }
   if (!startName && !stopName) return;
   e.target.disabled = true;
   const res = startName
@@ -2082,4 +2095,14 @@ document.getElementById('android-phones').addEventListener('click', async (e) =>
     : await window.pywebview.api.android_stop(stopName);
   document.getElementById('android-message').textContent = res.message;
   setTimeout(refreshAndroid, 3000);
+});
+
+document.getElementById('android-new').addEventListener('click', async () => {
+  const input = document.getElementById('android-new-name');
+  const res = await window.pywebview.api.android_create(input.value);
+  document.getElementById('android-message').textContent = res.message;
+  if (res.ok) input.value = '';
+  if (androidTimer) clearInterval(androidTimer);
+  androidTimer = setInterval(refreshAndroid, 1500);
+  refreshAndroid();
 });

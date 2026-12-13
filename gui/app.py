@@ -578,6 +578,18 @@ class Api:
     def android_stop(self, name):
         return android_emulator.stop(name)
 
+    def android_create(self, name=None):
+        return android_emulator.create_phone(name)
+
+    def android_job(self):
+        return android_emulator.job_status()
+
+    def android_delete(self, name):
+        return android_emulator.delete_phone(name)
+
+    def android_next_name(self):
+        return android_emulator.next_free_name()
+
     def android_get_studio(self):
         import webbrowser
         webbrowser.open(android_emulator.ANDROID_STUDIO_URL)
