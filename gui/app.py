@@ -584,6 +584,9 @@ class Api:
     def android_job(self):
         return android_emulator.job_status()
 
+    def android_copy(self, source, new_name=None):
+        return android_emulator.copy_phone(source, new_name)
+
     def android_delete(self, name):
         return android_emulator.delete_phone(name)
 

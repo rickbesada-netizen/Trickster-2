@@ -2058,6 +2058,7 @@ async function refreshAndroid() {
       ${ph.running
         ? `<button class="btn btn-ghost btn-small" data-android-stop="${escapeHtml(ph.name)}">Turn off</button>`
         : `<button class="btn btn-primary btn-small" data-android-start="${escapeHtml(ph.name)}">Start</button>
+           <button class="btn btn-ghost btn-small" data-android-copy="${escapeHtml(ph.name)}" title="Make a new phone with the same apps">Copy</button>
            <button class="btn btn-ghost btn-small" data-android-delete="${escapeHtml(ph.name)}" title="Delete this phone">🗑</button>`}
     </div>`).join('');
 }
@@ -2081,6 +2082,14 @@ document.getElementById('android-phones').addEventListener('click', async (e) =>
   const startName = e.target.getAttribute('data-android-start');
   const stopName = e.target.getAttribute('data-android-stop');
   const deleteName = e.target.getAttribute('data-android-delete');
+  const copyName = e.target.getAttribute('data-android-copy');
+  if (copyName) {
+    const res = await window.pywebview.api.android_copy(copyName, '');
+    document.getElementById('android-message').textContent = res.message;
+    if (androidTimer) clearInterval(androidTimer);
+    androidTimer = setInterval(refreshAndroid, 1500);
+    return;
+  }
   if (deleteName) {
     if (!confirm(`Delete ${deleteName}? Its apps, sign-ins and files are removed for good.`)) return;
     const res = await window.pywebview.api.android_delete(deleteName);

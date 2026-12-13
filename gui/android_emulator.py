@@ -274,8 +274,8 @@ def _write_avd(name, api_folder, sysdir_rel):
         "PlayStore.enabled": "true",
         "abi.type": "x86_64",
         "hw.cpu.arch": "x86_64",
-        "hw.cpu.ncore": "2",
-        "hw.ramSize": "2048",
+        "hw.cpu.ncore": "4",
+        "hw.ramSize": "3072",
         "vm.heapSize": "256",
         "disk.dataPartition.size": "6G",
         "hw.lcd.width": "1080",
@@ -346,3 +346,87 @@ def delete_phone(name):
     except OSError as e:
         return {"ok": False, "message": f"Couldn't delete {name}: {e}"}
     return {"ok": True, "message": f"Deleted {name}."}
+
+
+def _repoint_overlays(src_dir, dst_dir):
+    """The phone's storage is layered files (.qcow2) on top of base files.
+    A layer can name its base by full path, which after copying would still
+    point into the ORIGINAL phone's folder - the copy would then read and
+    change the original's apps and data. Point each copied layer at the
+    copy's own base file instead."""
+    qemu_img = _tool("emulator", "qemu-img")
+    if qemu_img is None:
+        return
+    import json
+    src_norm = os.path.normcase(os.path.abspath(src_dir))
+    for layer in Path(dst_dir).glob("*.qcow2"):
+        try:
+            info = json.loads(_run([str(qemu_img), "info", "--output=json", str(layer)], timeout=30))
+        except (OSError, subprocess.SubprocessError, ValueError):
+            continue
+        backing = info.get("full-backing-filename") or info.get("backing-filename")
+        if not backing:
+            continue
+        b = os.path.normcase(os.path.abspath(backing))
+        if b.startswith(src_norm + os.sep):
+            new_backing = Path(dst_dir) / os.path.relpath(b, src_norm)
+            fmt = info.get("backing-filename-format") or "raw"
+            try:
+                _run([str(qemu_img), "rebase", "-u", "-F", fmt, "-b", str(new_backing), str(layer)], timeout=30)
+            except (OSError, subprocess.SubprocessError):
+                pass
+
+
+def copy_phone(source, new_name=None):
+    """Copies a phone, including every app installed on it, so new phones
+    don't need setting up from scratch. Runs in the background; poll job_status()."""
+    if _job["running"]:
+        return {"ok": False, "message": "Busy with another phone, one moment."}
+    if source in running():
+        return {"ok": False, "message": f"Turn {source} off first, then copy it."}
+    home = _avd_home()
+    src_dir = home / f"{source}.avd"
+    if not src_dir.is_dir():
+        return {"ok": False, "message": f"No phone called {source}."}
+    taken = set(list_phones())
+    name = _clean_name(new_name)
+    if not name:
+        i = 2
+        while f"{source}_copy{i}" in taken or (home / f"{source}_copy{i}.avd").exists():
+            i += 1
+        name = f"{source}_copy{i}"
+    if name in taken or (home / f"{name}.avd").exists():
+        return {"ok": False, "message": f"There's already a phone called {name}."}
+
+    def work():
+        _job.update(running=True, error=False, percent=None, message=f"Copying {source} to {name}... (a minute or two)")
+        dst_dir = home / f"{name}.avd"
+        try:
+            # Skip lock files and saved snapshots: a snapshot belongs to the
+            # original phone's folder, so the copy does one normal start first.
+            shutil.copytree(src_dir, dst_dir, ignore=shutil.ignore_patterns(
+                "*.lock", "snapshots", "hardware-qemu.ini", "emulator-user.ini", "multiinstance.lock"))
+            _repoint_overlays(src_dir, dst_dir)
+            cfg = dst_dir / "config.ini"
+            lines = []
+            for ln in cfg.read_text(encoding="utf-8").splitlines():
+                if ln.startswith("AvdId="):
+                    ln = f"AvdId={name}"
+                elif ln.startswith("avd.ini.displayname="):
+                    ln = f"avd.ini.displayname={name.replace('_', ' ')}"
+                lines.append(ln)
+            cfg.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            src_ini = (home / f"{source}.ini").read_text(encoding="utf-8").splitlines()
+            target = next((ln for ln in src_ini if ln.startswith("target=")), "target=android-34")
+            (home / f"{name}.ini").write_text(
+                f"avd.ini.encoding=UTF-8\npath={dst_dir}\npath.rel=avd{os.sep}{name}.avd\n{target}\n",
+                encoding="utf-8")
+            _job.update(message=f"{name} is ready, with the same apps as {source}. Its first start takes a minute.")
+        except Exception as e:  # noqa: BLE001
+            shutil.rmtree(dst_dir, ignore_errors=True)
+            _job.update(error=True, message=f"Couldn't copy the phone: {e}")
+        finally:
+            _job.update(running=False, percent=None)
+
+    threading.Thread(target=work, daemon=True).start()
+    return {"ok": True, "message": f"Copying {source}..."}
