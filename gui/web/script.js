@@ -2037,3 +2037,49 @@ document.getElementById('mfa-confirm').addEventListener('click', async () => {
   document.getElementById('mfa-code').value = '';
   if (r.ok) mfaRefresh(); else document.getElementById('mfa-secret').textContent = r.message;
 });
+
+
+// --- Android Emulator ---
+const androidModal = document.getElementById('android-modal');
+let androidTimer = null;
+
+async function refreshAndroid() {
+  const st = await window.pywebview.api.android_status();
+  document.getElementById('android-message').textContent = st.message || '';
+  document.getElementById('android-get-studio').hidden = Boolean(st.installed);
+  document.getElementById('android-phones').innerHTML = (st.phones || []).map(ph => `
+    <div class="android-row">
+      <span class="android-name">📱 ${escapeHtml(ph.name)}</span>
+      <span class="android-state ${ph.running ? 'on' : ''}">${ph.running ? 'On' : 'Off'}</span>
+      ${ph.running
+        ? `<button class="btn btn-ghost btn-small" data-android-stop="${escapeHtml(ph.name)}">Turn off</button>`
+        : `<button class="btn btn-primary btn-small" data-android-start="${escapeHtml(ph.name)}">Start</button>`}
+    </div>`).join('');
+}
+
+document.getElementById('nav-android').addEventListener('click', async (e) => {
+  e.preventDefault();
+  androidModal.hidden = false;
+  document.getElementById('android-message').textContent = 'Loading...';
+  await refreshAndroid();
+  if (androidTimer) clearInterval(androidTimer);
+  androidTimer = setInterval(refreshAndroid, 5000);
+});
+document.getElementById('android-close').addEventListener('click', () => {
+  androidModal.hidden = true;
+  if (androidTimer) clearInterval(androidTimer);
+  androidTimer = null;
+});
+document.getElementById('android-refresh').addEventListener('click', refreshAndroid);
+document.getElementById('android-get-studio').addEventListener('click', () => window.pywebview.api.android_get_studio());
+document.getElementById('android-phones').addEventListener('click', async (e) => {
+  const startName = e.target.getAttribute('data-android-start');
+  const stopName = e.target.getAttribute('data-android-stop');
+  if (!startName && !stopName) return;
+  e.target.disabled = true;
+  const res = startName
+    ? await window.pywebview.api.android_start(startName, false)
+    : await window.pywebview.api.android_stop(stopName);
+  document.getElementById('android-message').textContent = res.message;
+  setTimeout(refreshAndroid, 3000);
+});

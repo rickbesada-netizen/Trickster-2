@@ -59,6 +59,7 @@
         <a class="nav-item" id="nav-plan" href="#">Timed Plan</a>
         <a class="nav-item" id="nav-fleet" href="#">Fleet Schedule</a>
         <a class="nav-item" id="nav-devices" href="#">My Computers</a>
+        <a class="nav-item" id="nav-android" href="#">Android Emulator</a>
         <a class="nav-item" id="nav-clients" href="#">Clients</a>
         <a class="nav-item" id="nav-health" href="#">Health &amp; Backups</a>
       </div>
@@ -550,6 +551,20 @@
   </div>
 
   <!-- My Computers: control every Trickster signed in to this account -->
+  <div class="modal-overlay" id="android-modal" hidden>
+    <div class="modal" role="dialog" aria-labelledby="android-modal-title">
+      <h2 id="android-modal-title">Android Emulator</h2>
+      <p class="modal-sub">Google's official Android Emulator. Make phones in Android Studio's Device Manager; start and stop them here. They aren't linked to any profile.</p>
+      <p class="modal-sub" id="android-message">Loading...</p>
+      <div id="android-phones"></div>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="android-get-studio" hidden>Get Android Studio</button>
+        <button class="btn btn-ghost" id="android-refresh">Refresh</button>
+        <button class="btn btn-primary" id="android-close">Close</button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-overlay" id="devices-modal" hidden>
     <div class="modal modal-wide" role="dialog" aria-labelledby="devices-modal-title" style="width:680px;">
       <h2 id="devices-modal-title">My Computers</h2>

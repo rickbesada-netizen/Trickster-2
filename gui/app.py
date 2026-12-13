@@ -46,6 +46,7 @@ import backup
 import generate_profiles as generate_profiles_module
 import launcher
 import extension_policy
+import android_emulator
 import updater
 
 # Same reasoning as launcher.py: bundled resources (the gui/web HTML/CSS/JS)
@@ -562,6 +563,25 @@ class Api:
             except (json.JSONDecodeError, KeyError):
                 continue
         return profiles
+
+    # --- Android Emulator (Google's official one, not tied to any profile) ---
+
+    def android_status(self):
+        try:
+            return {"ok": True, **android_emulator.status()}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "installed": False, "phones": [], "message": f"Couldn't check the emulator: {e}"}
+
+    def android_start(self, name, cold=False):
+        return android_emulator.start(name, bool(cold))
+
+    def android_stop(self, name):
+        return android_emulator.stop(name)
+
+    def android_get_studio(self):
+        import webbrowser
+        webbrowser.open(android_emulator.ANDROID_STUDIO_URL)
+        return {"ok": True}
 
     # --- Staying signed in ---
     # Google ends a sign-in when a profile sits unused for weeks, or turns up
