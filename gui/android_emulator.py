@@ -104,7 +104,63 @@ def status():
     on = running()
     phones = [{"name": n, "running": n in on, "serial": on.get(n)} for n in list_phones()]
     msg = "" if phones else "No phones yet. Press New phone to make one."
-    return {"installed": True, "phones": phones, "message": msg}
+    acc = acceleration()
+    return {"installed": True, "phones": phones, "message": msg, "accel_warning": "" if acc["ok"] else acc["message"]}
+
+
+def _upgrade_weak_phone(name):
+    """Older Trickster phones got 2 cores / 2 GB, which makes Android show
+    "System UI isn't responding". Give them the same as new phones."""
+    cfg = _avd_home() / f"{name}.avd" / "config.ini"
+    try:
+        lines = cfg.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return
+    want = {"hw.cpu.ncore": 4, "hw.ramSize": 3072}
+    changed, seen, out = False, set(), []
+    for ln in lines:
+        key, _, val = ln.partition("=")
+        if key in want:
+            seen.add(key)
+            try:
+                low = int(re.sub(r"[^0-9]", "", val) or 0) < want[key]
+            except ValueError:
+                low = False
+            if low:
+                ln, changed = f"{key}={want[key]}", True
+        out.append(ln)
+    for key in want.keys() - seen:
+        out.append(f"{key}={want[key]}")
+        changed = True
+    if changed:
+        try:
+            cfg.write_text("\n".join(out) + "\n", encoding="utf-8")
+        except OSError:
+            pass
+
+
+_accel = {"checked": False, "ok": True, "message": ""}
+
+
+def acceleration():
+    """Whether Windows lets the emulator run at full speed. Checked once."""
+    if _accel["checked"]:
+        return dict(_accel)
+    _accel["checked"] = True
+    emu = _tool("emulator", "emulator")
+    if emu is None:
+        return dict(_accel)
+    try:
+        out = subprocess.run([str(emu), "-accel-check"], capture_output=True, text=True, timeout=30,
+                             **({"creationflags": subprocess.CREATE_NO_WINDOW} if platform.system() == "Windows" else {}))
+        text = (out.stdout or "") + (out.stderr or "")
+        if out.returncode != 0 or "is not installed" in text or "not usable" in text.lower():
+            _accel.update(ok=False, message=(
+                "Phones will be very slow: Windows isn't letting the emulator use your processor's speed-up. "
+                "Fix: Start menu > 'Turn Windows features on or off' > tick 'Windows Hypervisor Platform' > OK, then restart the computer."))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return dict(_accel)
 
 
 def start(name, cold=False):
@@ -113,6 +169,7 @@ def start(name, cold=False):
         return {"ok": False, "message": "The Android Emulator isn't installed."}
     if name not in list_phones():
         return {"ok": False, "message": f"No virtual phone called {name}."}
+    _upgrade_weak_phone(name)
     args = [str(emu), "-avd", name]
     if cold:
         args.append("-no-snapshot-load")

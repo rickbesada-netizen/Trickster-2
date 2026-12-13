@@ -863,3 +863,4 @@ body {
 .android-state.on { color: var(--accent); opacity: 1; }
 .android-new { display: flex; gap: 8px; margin: 10px 0; }
 .android-new input { flex: 1; }
+.android-warning { color: #e8b04b; }

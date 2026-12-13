@@ -2049,6 +2049,9 @@ async function refreshAndroid() {
   const msg = job.running || job.message ? job.message : (st.message || '');
   document.getElementById('android-message').textContent = msg;
   document.getElementById('android-new').disabled = Boolean(job.running) || !st.installed;
+  const accel = document.getElementById('android-accel');
+  accel.hidden = !st.accel_warning;
+  accel.textContent = st.accel_warning || '';
   if (job.running && androidTimer) { clearInterval(androidTimer); androidTimer = setInterval(refreshAndroid, 1500); }
   document.getElementById('android-get-studio').hidden = Boolean(st.installed);
   document.getElementById('android-phones').innerHTML = (st.phones || []).map(ph => `
