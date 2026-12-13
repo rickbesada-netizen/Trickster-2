@@ -388,17 +388,42 @@ def create_phone(name=None):
     return {"ok": True, "message": f"Making {name}..."}
 
 
+def _force_remove(func, path, *_):
+    """Clear the read-only flag Windows puts on some emulator files, then retry."""
+    import stat
+    try:
+        os.chmod(path, stat.S_IWRITE)
+        func(path)
+    except OSError:
+        pass
+
+
 def delete_phone(name):
     if name in running():
         return {"ok": False, "message": f"Turn {name} off first."}
     home = _avd_home()
-    ini, avd_dir = home / f"{name}.ini", home / f"{name}.avd"
+    ini = home / f"{name}.ini"
+    avd_dir = home / f"{name}.avd"
+    # Phones made in Android Studio can keep their files somewhere else; the .ini says where.
+    try:
+        for ln in ini.read_text(encoding="utf-8").splitlines():
+            if ln.startswith("path=") and Path(ln[5:].strip()).is_dir():
+                avd_dir = Path(ln[5:].strip())
+    except OSError:
+        pass
     if not ini.exists() and not avd_dir.exists():
         return {"ok": False, "message": f"No phone called {name}."}
     try:
         if avd_dir.exists():
-            shutil.rmtree(avd_dir)
+            shutil.rmtree(avd_dir, onerror=_force_remove)
+        if avd_dir.exists():
+            leftover = next((str(f.name) for f in avd_dir.rglob("*") if f.is_file()), "")
+            return {"ok": False, "message": (
+                f"Some of {name}'s files are still in use{f' ({leftover})' if leftover else ''}. "
+                "The emulator can keep running in the background for a little while after the phone "
+                "window closes. Wait 30 seconds and try again; if it still won't go, restart the computer and delete it then.")}
         if ini.exists():
+            os.chmod(ini, 0o666)
             ini.unlink()
     except OSError as e:
         return {"ok": False, "message": f"Couldn't delete {name}: {e}"}
