@@ -103,6 +103,14 @@ $ErrorActionPreference = 'Stop'
 function Write-UpdateLog($message) {
   Add-Content -LiteralPath $LogPath -Value "[$(Get-Date -Format o)] $message"
 }
+# This helper was started by the packaged Trickster and so inherited its
+# PyInstaller settings (_PYI_*, _MEIPASS2), which point at the OLD version's
+# temporary folder. Passed on to the new Trickster, they make it look for
+# python312.dll in that folder after it has been deleted -> "Failed to load
+# Python DLL". Clear them so the new Trickster starts fresh.
+Get-ChildItem Env: | Where-Object { $_.Name -like '_PYI*' -or $_.Name -like '_MEI*' } |
+  ForEach-Object { Remove-Item -LiteralPath ("Env:" + $_.Name) -ErrorAction SilentlyContinue }
+$env:PYINSTALLER_RESET_ENVIRONMENT = '1'
 try {
   Write-UpdateLog "Waiting for Trickster PID $ParentPid to exit"
   try {
@@ -215,6 +223,7 @@ def install(url, installed_exe, log=print):
                     "-LogPath", log_path,
                 ],
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                env=clean_child_env(),
                 close_fds=True,
                 stdin=subprocess.DEVNULL,
                 stdout=diagnostic,
@@ -242,6 +251,18 @@ def install(url, installed_exe, log=print):
             except OSError:
                 pass
         raise
+
+
+def clean_child_env():
+    """This process's environment minus the packaged app's own PyInstaller
+    settings. Anything that ends up starting a new Trickster.exe must get
+    this: inheriting those settings makes the new one look for its files in
+    this one's temporary folder, which is deleted when this one exits, and it
+    then fails with "Failed to load Python DLL ... python312.dll"."""
+    env = {k: v for k, v in os.environ.items()
+           if not (k.upper().startswith("_PYI") or k.upper().startswith("_MEI"))}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    return env
 
 
 def installed_exe_path():
