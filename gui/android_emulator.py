@@ -170,7 +170,10 @@ def start(name, cold=False):
     if name not in list_phones():
         return {"ok": False, "message": f"No virtual phone called {name}."}
     _upgrade_weak_phone(name)
-    args = [str(emu), "-avd", name]
+    # Use Google's and Cloudflare's address lookup instead of the computer's own.
+    # A flaky lookup (common on hotspots, VPNs and some routers) makes Google's
+    # sign-in hang on "Checking info..." even when web pages load.
+    args = [str(emu), "-avd", name, "-dns-server", "8.8.8.8,1.1.1.1"]
     if cold:
         args.append("-no-snapshot-load")
     kwargs = {}
