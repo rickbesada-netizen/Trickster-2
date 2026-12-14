@@ -152,6 +152,56 @@ object Cloud {
         }
     }
 
+    // ---- your computers (My Computers on Windows) ----
+    class Computer(val deviceId: String, val name: String, val online: Boolean, val openProfiles: JSONArray, val secondsAgo: Int)
+
+    fun computers(): List<Computer> {
+        val txt = try {
+            call(Request.Builder().url("${BuildConfig.SUPABASE_URL}/rest/v1/rpc/list_devices_status")
+                .post("{}".toRequestBody(json)))
+        } catch (e: CloudError) {
+            if (e.code == 404) throw CloudError("My Computers isn't set up yet. On Windows open My Computers and follow the setup steps.")
+            throw e
+        }
+        val a = JSONArray(txt)
+        return (0 until a.length()).map {
+            val o = a.getJSONObject(it)
+            val ago = o.optInt("seconds_ago", 99999)
+            Computer(o.getString("device_id"), o.optString("name", o.getString("device_id")), ago <= 90,
+                o.optJSONArray("open_profiles") ?: JSONArray(), ago)
+        }
+    }
+
+    /** Asks one computer to do something. command: open, close, close_all, manage (with args). */
+    fun sendCommand(deviceId: String, command: String, profileId: String? = null, args: JSONObject? = null) {
+        val row = JSONObject().put("org_id", orgId).put("device_id", deviceId).put("command", command)
+        if (profileId != null) row.put("profile_id", profileId)
+        if (args != null) row.put("args", args)
+        try {
+            call(Request.Builder().url("${BuildConfig.SUPABASE_URL}/rest/v1/device_commands")
+                .header("Prefer", "return=minimal").post(row.toString().toRequestBody(json)))
+        } catch (e: CloudError) {
+            if (args != null && (e.message ?: "").contains("args") || (e.message ?: "").contains("check constraint"))
+                throw CloudError("Your computers need a one-off update first: on Windows open My Computers, press 'Copy setup code', run it in Supabase, then try again.")
+            throw e
+        }
+    }
+
+    class Command(val deviceId: String, val command: String, val status: String, val message: String, val action: String)
+
+    fun recentCommands(): List<Command> {
+        val txt = call(Request.Builder().url(
+            "${BuildConfig.SUPABASE_URL}/rest/v1/device_commands?select=device_id,command,status,result,args,profile_id&org_id=eq.$orgId&order=created_at.desc&limit=20").get())
+        val a = JSONArray(txt)
+        return (0 until a.length()).map {
+            val o = a.getJSONObject(it)
+            val what = o.optJSONObject("args")?.optString("action", "") ?: ""
+            Command(o.optString("device_id"), o.optString("command"), o.optString("status"),
+                o.optJSONObject("result")?.optString("message", "") ?: "",
+                listOf(o.optString("command"), what, o.optString("profile_id", "").takeIf { it != "null" } ?: "").filter { it.isNotBlank() }.joinToString(" "))
+        }
+    }
+
     // ---- jobs (the Windows/cloud worker runs these) ----
     class Job(val id: String, val profileId: String, val status: String, val runAt: String, val pages: JSONArray)
 

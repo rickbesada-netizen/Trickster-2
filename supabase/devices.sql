@@ -25,7 +25,7 @@ create table if not exists device_commands (
   id uuid primary key default gen_random_uuid(),
   org_id uuid not null references organizations(id) on delete cascade,
   device_id text not null,
-  command text not null check (command in ('open', 'close', 'close_all')),
+  command text not null,
   profile_id text,
   status text not null default 'queued'
     check (status in ('queued', 'running', 'done', 'failed')),
@@ -33,6 +33,13 @@ create table if not exists device_commands (
   created_at timestamptz not null default now(),
   finished_at timestamptz
 );
+
+-- "manage" commands (from the phone app) carry their details here.
+alter table device_commands add column if not exists args jsonb;
+-- Older setups only allowed open/close/close_all; allow "manage" too.
+alter table device_commands drop constraint if exists device_commands_command_check;
+alter table device_commands add constraint device_commands_command_check
+  check (command in ('open', 'close', 'close_all', 'manage'));
 
 create index if not exists device_commands_idx on device_commands (org_id, device_id, status);
 

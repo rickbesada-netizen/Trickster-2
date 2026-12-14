@@ -1724,10 +1724,48 @@ class Api:
             self._agent = device_agent.DeviceAgent(
                 store, self._runner, self._profile_files,
                 lambda: plan_runner.PlanRunner(self._runner, self._profile_files),
-                WRITABLE_DIR / "device_identity.json", version=self._app_version())
+                WRITABLE_DIR / "device_identity.json", version=self._app_version(),
+                manage_fn=self._remote_manage)
             self._agent.start()
         except Exception as e:  # noqa: BLE001
             print(f"[devices] couldn't start: {e}", flush=True)
+
+    def _remote_manage(self, args):
+        """Does a change sent from the phone app (through My Computers) with the
+        same code the buttons here use. Returns (ok, message)."""
+        action = (args or {}).get("action")
+        by_id = {p.stem: p for p in self._profile_files()}
+
+        def target():
+            pid = str(args.get("profile_id") or "")
+            return by_id.get(pid)
+
+        if action == "open_many":
+            r = self.open_profiles(str(args.get("numbers") or ""))
+        elif action == "rename":
+            path = target()
+            if path is None:
+                return False, "that profile isn't on this computer"
+            r = self.rename_profile(path.name, str(args.get("new_name") or ""))
+        elif action == "group":
+            path = target()
+            if path is None:
+                return False, "that profile isn't on this computer"
+            r = self.assign_group([path.name], str(args.get("group") or ""))
+        elif action == "proxy":
+            path = target()
+            if path is None:
+                return False, "that profile isn't on this computer"
+            r = self.save_profile_proxy(path.name, str(args.get("server") or ""),
+                                        str(args.get("username") or ""), str(args.get("password") or ""))
+        elif action == "bulk_proxy":
+            r = self.bulk_assign_proxies(str(args.get("text") or ""))
+        elif action == "generate":
+            r = self.generate_profiles(args.get("count"))
+        else:
+            return False, f"unknown action '{action}' - update Trickster on this computer"
+        r = r or {}
+        return bool(r.get("ok")), str(r.get("message") or ("done" if r.get("ok") else "failed"))
 
     def _stop_agent(self):
         if self._agent is not None:

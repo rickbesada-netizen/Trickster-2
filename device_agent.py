@@ -25,7 +25,7 @@ from pathlib import Path
 ONLINE_SECONDS = 45          # a device that hasn't reported for this long shows as offline
 HEARTBEAT_SECONDS = 15
 POLL_SECONDS = 3
-COMMANDS = ("open", "close", "close_all")
+COMMANDS = ("open", "close", "close_all", "manage")
 
 SETUP_SQL = """-- Trickster devices: lets one signed-in Trickster control the others.
 -- Run once in Supabase -> SQL Editor -> New query -> paste -> Run.
@@ -54,7 +54,7 @@ create table if not exists device_commands (
   id uuid primary key default gen_random_uuid(),
   org_id uuid not null references organizations(id) on delete cascade,
   device_id text not null,
-  command text not null check (command in ('open', 'close', 'close_all')),
+  command text not null,
   profile_id text,
   status text not null default 'queued'
     check (status in ('queued', 'running', 'done', 'failed')),
@@ -62,6 +62,13 @@ create table if not exists device_commands (
   created_at timestamptz not null default now(),
   finished_at timestamptz
 );
+
+-- "manage" commands (from the phone app) carry their details here.
+alter table device_commands add column if not exists args jsonb;
+-- Older setups only allowed open/close/close_all; allow "manage" too.
+alter table device_commands drop constraint if exists device_commands_command_check;
+alter table device_commands add constraint device_commands_command_check
+  check (command in ('open', 'close', 'close_all', 'manage'));
 
 create index if not exists device_commands_idx on device_commands (org_id, device_id, status);
 
@@ -247,7 +254,7 @@ class CloudDeviceStore:
     def tables_ready(self):
         try:
             self._c.table("devices").select("id").limit(1).execute()
-            self._c.table("device_commands").select("id").limit(1).execute()
+            self._c.table("device_commands").select("id,args").limit(1).execute()  # args: phone-app commands
             self._c.table("jobs").select("device_id").limit(1).execute()
             return True
         except Exception as e:  # noqa: BLE001
@@ -295,10 +302,12 @@ class CloudDeviceStore:
         except Exception:  # noqa: BLE001 - older setup without the function: fall back to the plain table
             return self._c.table("devices").select("*").order("name").execute().data or []
 
-    def add_command(self, device_id, command, profile_id):
+    def add_command(self, device_id, command, profile_id, args=None):
         row = {"org_id": self.org_id, "device_id": device_id, "command": command}
         if profile_id:
             row["profile_id"] = profile_id
+        if args:
+            row["args"] = args
         return self._c.table("device_commands").insert(row).execute().data
 
     def add_job(self, device_id, profile_id, pages):
@@ -316,7 +325,11 @@ class CloudDeviceStore:
 
 class DeviceAgent:
     def __init__(self, store, runner, files_fn, plan_factory, identity_path, version="",
-                 beat=HEARTBEAT_SECONDS, poll=POLL_SECONDS, sleep=time.sleep, log=print):
+                 beat=HEARTBEAT_SECONDS, poll=POLL_SECONDS, sleep=time.sleep, log=print,
+                 manage_fn=None):
+        # manage_fn(args) -> (ok, message): does a "manage" command (rename,
+        # group, proxy, make profiles...) with the app's own code.
+        self.manage_fn = manage_fn
         self.store = store
         self.runner = runner
         self.files_fn = files_fn
@@ -458,8 +471,14 @@ class DeviceAgent:
                         ok, result = True, {"message": f"closed {path.stem}"}
                     else:
                         result = {"message": f"{path.stem} wasn't open"}
+            elif kind == "manage":
+                if self.manage_fn is None:
+                    result = {"message": "this computer can't do that yet - update Trickster"}
+                else:
+                    ok, msg = self.manage_fn(cmd.get("args") or {})
+                    result = {"message": msg}
             else:
-                result = {"message": f"unknown command '{kind}'"}
+                result = {"message": f"unknown command '{kind}' - update Trickster on this computer"}
         except Exception as e:  # noqa: BLE001
             result = {"message": f"{type(e).__name__}: {e}"}
         try:
