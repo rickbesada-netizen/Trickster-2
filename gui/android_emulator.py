@@ -102,10 +102,12 @@ def status():
                 "message": "The Android Emulator isn't installed. Install Android Studio, then make a phone "
                            "in its Device Manager and it will show up here."}
     on = running()
-    phones = [{"name": n, "running": n in on, "serial": on.get(n)} for n in list_phones()]
+    template = get_template()
+    phones = [{"name": n, "running": n in on, "serial": on.get(n), "template": n == template} for n in list_phones()]
     msg = "" if phones else "No phones yet. Press New phone to make one."
     acc = acceleration()
-    return {"installed": True, "phones": phones, "message": msg, "accel_warning": "" if acc["ok"] else acc["message"]}
+    return {"installed": True, "phones": phones, "message": msg, "template": template,
+            "accel_warning": "" if acc["ok"] else acc["message"]}
 
 
 def _upgrade_weak_phone(name):
@@ -360,8 +362,42 @@ def _write_avd(name, api_folder, sysdir_rel):
         encoding="utf-8")
 
 
+def _template_file():
+    return _avd_home() / "trickster_template.txt"
+
+
+def get_template():
+    """The phone new phones are copied from, or "" for none."""
+    try:
+        name = _template_file().read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    return name if (_avd_home() / f"{name}.avd").is_dir() else ""
+
+
+def set_template(name):
+    home = _avd_home()
+    if name and not (home / f"{name}.avd").is_dir():
+        return {"ok": False, "message": f"No phone called {name}."}
+    home.mkdir(parents=True, exist_ok=True)
+    if name:
+        _template_file().write_text(name, encoding="utf-8")
+        return {"ok": True, "message": f"New phones will now be copies of {name}, with its apps."}
+    try:
+        _template_file().unlink()
+    except OSError:
+        pass
+    return {"ok": True, "message": "New phones will start empty again."}
+
+
 def create_phone(name=None):
-    """Starts making a new phone in the background; poll job_status()."""
+    """Starts making a new phone in the background; poll job_status().
+    If a template phone is set, the new phone is a copy of it (same apps)."""
+    template = get_template()
+    if template:
+        if template in running():
+            return {"ok": False, "message": f"Turn {template} off first - new phones are copied from it."}
+        return copy_phone(template, _clean_name(name) or next_free_name())
     if _job["running"]:
         return {"ok": False, "message": "Already making a phone, one moment."}
     if sdk_root() is None or _tool("emulator", "emulator") is None:
@@ -430,6 +466,11 @@ def delete_phone(name):
             ini.unlink()
     except OSError as e:
         return {"ok": False, "message": f"Couldn't delete {name}: {e}"}
+    if get_template() == "" :
+        try:
+            _template_file().unlink()
+        except OSError:
+            pass
     return {"ok": True, "message": f"Deleted {name}."}
 
 

@@ -587,6 +587,9 @@ class Api:
     def android_copy(self, source, new_name=None):
         return android_emulator.copy_phone(source, new_name)
 
+    def android_set_template(self, name):
+        return android_emulator.set_template(name or "")
+
     def android_delete(self, name):
         return android_emulator.delete_phone(name)
 

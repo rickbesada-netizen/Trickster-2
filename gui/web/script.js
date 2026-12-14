@@ -2051,6 +2051,7 @@ async function refreshAndroid() {
   const msg = job.running || job.message ? job.message : (st.message || '');
   document.getElementById('android-message').textContent = msg;
   document.getElementById('android-new').disabled = Boolean(job.running) || !st.installed;
+  document.getElementById('android-new').textContent = st.template ? `+ New phone (copy of ${st.template})` : '+ New phone';
   const accel = document.getElementById('android-accel');
   accel.hidden = !st.accel_warning;
   accel.textContent = st.accel_warning || '';
@@ -2058,12 +2059,13 @@ async function refreshAndroid() {
   document.getElementById('android-get-studio').hidden = Boolean(st.installed);
   document.getElementById('android-phones').innerHTML = (st.phones || []).map(ph => `
     <div class="android-row">
-      <span class="android-name">📱 ${escapeHtml(ph.name)}</span>
+      <span class="android-name">📱 ${escapeHtml(ph.name)}${ph.template ? ' <span class="android-template">Template</span>' : ''}</span>
       <span class="android-state ${ph.running ? 'on' : ''}">${ph.running ? 'On' : 'Off'}</span>
       ${ph.running
         ? `<button class="btn btn-ghost btn-small" data-android-stop="${escapeHtml(ph.name)}">Turn off</button>`
         : `<button class="btn btn-primary btn-small" data-android-start="${escapeHtml(ph.name)}">Start</button>
            <button class="btn btn-ghost btn-small" data-android-copy="${escapeHtml(ph.name)}" title="Make a new phone with the same apps">Copy</button>
+           <button class="btn btn-ghost btn-small" data-android-template="${ph.template ? '' : escapeHtml(ph.name)}" title="${ph.template ? 'Stop copying this phone for new phones' : 'New phones will be copies of this one, with its apps'}">${ph.template ? 'Not template' : 'Make template'}</button>
            <button class="btn btn-ghost btn-small" data-android-delete="${escapeHtml(ph.name)}" title="Delete this phone">🗑</button>`}
     </div>`).join('');
 }
@@ -2087,6 +2089,12 @@ document.getElementById('android-phones').addEventListener('click', async (e) =>
   const startName = e.target.getAttribute('data-android-start');
   const stopName = e.target.getAttribute('data-android-stop');
   const deleteName = e.target.getAttribute('data-android-delete');
+  if (e.target.hasAttribute('data-android-template')) {
+    const res = await window.pywebview.api.android_set_template(e.target.getAttribute('data-android-template'));
+    document.getElementById('android-message').textContent = res.message;
+    refreshAndroid();
+    return;
+  }
   const copyName = e.target.getAttribute('data-android-copy');
   if (copyName) {
     const res = await window.pywebview.api.android_copy(copyName, '');
