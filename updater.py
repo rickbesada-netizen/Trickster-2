@@ -138,6 +138,20 @@ try {
   if ($other.Count -gt 0) {
     throw "Another Trickster process is running; close it and retry the update"
   }
+  # Windows (or antivirus scanning the exe) can keep Trickster.exe locked for a
+  # few seconds after the app has closed. Installing over a locked file is what
+  # made setup stop half-way with exit code 1. Wait until it can be opened for
+  # writing, up to 60 seconds.
+  for ($i = 0; $i -lt 60; $i++) {
+    try {
+      $fs = [IO.File]::Open($target, 'Open', 'ReadWrite', 'None')
+      $fs.Close()
+      break
+    } catch {
+      if ($i -eq 0) { Write-UpdateLog "Trickster.exe is still in use; waiting for it to be released" }
+      Start-Sleep -Seconds 1
+    }
+  }
   Write-UpdateLog "Trickster exited; starting silent setup"
   $setupArgs = @(
     '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
@@ -145,14 +159,27 @@ try {
   )
   $process = Start-Process -FilePath $SetupPath -ArgumentList $setupArgs -PassThru -Wait
   Write-UpdateLog "Setup exited with code $($process.ExitCode)"
+  $setupLog = Join-Path ([IO.Path]::GetTempPath()) 'trickster_setup.log'
   if ($process.ExitCode -ne 0) {
-    Start-Sleep -Seconds 5
+    try { Write-UpdateLog ("Setup log ends with: " + ((Get-Content -LiteralPath $setupLog -Tail 6) -join ' | ')) } catch {}
+    Start-Sleep -Seconds 10
     Write-UpdateLog "Trying the installer once more"
     $process = Start-Process -FilePath $SetupPath -ArgumentList $setupArgs -PassThru -Wait
     Write-UpdateLog "Setup exited with code $($process.ExitCode)"
   }
   if ($process.ExitCode -ne 0) {
-    throw "Installer exited with code $($process.ExitCode)"
+    try { Write-UpdateLog ("Setup log ends with: " + ((Get-Content -LiteralPath $setupLog -Tail 6) -join ' | ')) } catch {}
+    # Quiet install keeps failing: open the normal installer window so the person
+    # can see what's wrong and finish it themselves, instead of just giving up.
+    Write-UpdateLog "Opening the installer window instead"
+    $process = Start-Process -FilePath $SetupPath -ArgumentList @('/NOCLOSEAPPLICATIONS') -PassThru -Wait
+    Write-UpdateLog "Visible setup exited with code $($process.ExitCode)"
+    if ($process.ExitCode -ne 0) {
+      throw "Installer exited with code $($process.ExitCode)"
+    }
+    # The visible installer offers "Open Trickster now" itself.
+    Remove-Item -LiteralPath $SetupPath -Force -ErrorAction SilentlyContinue
+    return
   }
   if (-not (Test-Path -LiteralPath $InstalledExe)) {
     throw "Updated application executable is missing"
