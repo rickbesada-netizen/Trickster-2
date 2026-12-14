@@ -372,6 +372,48 @@ class CloudSync:
             count += 1
         return count
 
+    # Fields the phone app can change. Each carries its own "*_updated_at" time so
+    # a change made on the phone isn't overwritten by an older copy on a PC.
+    PHONE_EDITABLE = ("client", "account")
+
+    def merge_phone_edits(self, local_dir: Path) -> int:
+        """Copies client details edited on the phone (newer than this PC's) into
+        the local profile files. Returns how many profiles changed."""
+        if not self.is_signed_in():
+            return 0
+        client = self._get_client()
+        rows = client.table("browser_profiles").select(
+            "profile_id,client:config->>client,account:config->>account,stamp:config->>client_updated_at"
+        ).eq("org_id", self.org_id).execute().data or []
+        changed = 0
+        for row in rows:
+            try:
+                cloud_stamp = float(row.get("stamp") or 0)
+            except ValueError:
+                continue
+            if not cloud_stamp:
+                continue
+            path = Path(local_dir) / f"{row['profile_id']}.json"
+            try:
+                data = json.loads(path.read_text())
+            except (OSError, json.JSONDecodeError):
+                continue
+            try:
+                local_stamp = float(data.get("client_updated_at") or 0)
+            except ValueError:
+                local_stamp = 0
+            if cloud_stamp <= local_stamp:
+                continue
+            for key in self.PHONE_EDITABLE:
+                if row.get(key):
+                    data[key] = row[key]
+                else:
+                    data.pop(key, None)
+            data["client_updated_at"] = cloud_stamp
+            path.write_text(json.dumps(data, indent=2))
+            changed += 1
+        return changed
+
     def push_profiles(self, local_dir: Path) -> int:
         """Uploads every local profile JSON file to Supabase, upserting by
         (org_id, profile_id) — an existing cloud row with the same
@@ -380,6 +422,10 @@ class CloudSync:
         if not self.is_signed_in():
             raise RuntimeError("Not signed in")
 
+        try:
+            self.merge_phone_edits(local_dir)  # never overwrite newer phone edits
+        except Exception as e:  # noqa: BLE001
+            print(f"[cloud] merge_phone_edits failed: {e}")
         client = self._get_client()
         rows = []
         for path in sorted(local_dir.glob("*.json")):

@@ -86,7 +86,16 @@ object Cloud {
 
     // ---- profiles ----
     class Profile(val id: String, val config: JSONObject, val proxy: JSONObject) {
+        /** Same NO. as the Windows app (profiles sorted by name). Set by sorted(). */
+        var number = 0
         val group get() = config.optString("group", "")
+        val client get() = config.optString("client", "")
+        val account get() = config.optString("account", "")
+        /** Google sign-in as last seen by a PC: none, signed_in, getting_old, expired, or "" if unknown. */
+        val googleState get() = config.optJSONObject("google_status")?.optString("state", "") ?: ""
+        val lastUsed get() = config.optJSONObject("google_status")?.optDouble("last_used", 0.0) ?: 0.0
+        val homeComputer get() = config.optJSONObject("home_computer")?.optString("name", "") ?: ""
+        val needsAttention get() = googleState == "getting_old" || googleState == "expired"
         val startUrl get() = config.optString("start_url", "")
         val userAgent get() = config.optString("user_agent", "")
         val hasProxy get() = proxy.optString("server", "").let { it.isNotBlank() && !it.contains("your-proxy-host") }
@@ -103,10 +112,33 @@ object Cloud {
 
     private fun parse(txt: String): List<Profile> {
         val a = JSONArray(txt)
-        return (0 until a.length()).map {
+        val list = (0 until a.length()).map {
             val o = a.getJSONObject(it)
             Profile(o.getString("profile_id"), o.optJSONObject("config") ?: JSONObject(), o.optJSONObject("proxy") ?: JSONObject())
+        }.sortedBy { it.id }  // plain character order, like the Windows app's file list
+        list.forEachIndexed { i, p -> p.number = i + 1 }
+        return list
+    }
+
+    /** Saves a profile's client name and account. The Windows app picks the change up
+     *  on its next sync (the timestamp stops an older PC copy from overwriting it). */
+    fun updateClient(profileId: String, client: String, account: String) {
+        val url = "${BuildConfig.SUPABASE_URL}/rest/v1/browser_profiles?org_id=eq.$orgId&profile_id=eq.$profileId"
+        val rows = JSONArray(call(Request.Builder().url("$url&select=config").get()))
+        if (rows.length() == 0) throw CloudError("That profile isn't in the cloud any more.")
+        val config = rows.getJSONObject(0).optJSONObject("config") ?: JSONObject()
+        if (client.isBlank()) config.remove("client") else config.put("client", client.trim().take(120))
+        if (account.isBlank()) config.remove("account") else config.put("account", account.trim().take(120))
+        config.put("client_updated_at", System.currentTimeMillis() / 1000.0)
+        call(Request.Builder().url(url).header("Prefer", "return=minimal")
+            .patch(JSONObject().put("config", config).toString().toRequestBody(json)))
+        // Keep the offline copy in step.
+        val cache = JSONArray(prefs.getString("profiles_cache", "[]") ?: "[]")
+        for (i in 0 until cache.length()) {
+            val o = cache.getJSONObject(i)
+            if (o.optString("profile_id") == profileId) o.put("config", config)
         }
+        prefs.edit().putString("profiles_cache", cache.toString()).apply()
     }
 
     /** The logins (cookies) the Windows app saved for this profile, or an empty array. */

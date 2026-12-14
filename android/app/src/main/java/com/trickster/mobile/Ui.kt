@@ -18,6 +18,7 @@ object Ui {
     val MUTED = Color.parseColor("#8A9AA3")
     val ACCENT = Color.parseColor("#2DD4BF")
     val BAD = Color.parseColor("#F87171")
+    val WARN = Color.parseColor("#E8B04B")
 
     fun dp(c: Context, v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), c.resources.displayMetrics).toInt()
 

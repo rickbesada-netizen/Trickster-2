@@ -144,6 +144,8 @@ async function loadProfiles() {
   allProfiles = await window.pywebview.api.list_profiles();
   countLabel.textContent = `${allProfiles.length} profile${allProfiles.length === 1 ? '' : 's'}`;
   applyFilters();
+  // Bring in client details edited on the phone app (and send statuses up for it).
+  window.pywebview.api.cloud_sync_details().then(r => { if (r && r.changed) loadProfiles(); }).catch(() => {});
   const attention = updateAttentionNav();
   if (attention && !loadProfiles.reminded) {
     loadProfiles.reminded = true;

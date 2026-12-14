@@ -557,7 +557,7 @@ class Api:
                     "group": (data.get("group") or "").strip() or None,
                     "client": (data.get("client") or "").strip(),
                     "account": (data.get("account") or "").strip(),
-                    "google": self._google_status(data.get("profile_id", path.stem)),
+                    "google": self._google_status(data.get("profile_id", path.stem), path, data),
                     "home_elsewhere": self._home_elsewhere(data),
                 })
             except (json.JSONDecodeError, KeyError):
@@ -604,7 +604,39 @@ class Api:
     # profiles are getting old (so they get opened in time), and a "home
     # computer" per profile, so it isn't opened somewhere else by accident.
 
-    def _google_status(self, profile_id):
+    def _google_status(self, profile_id, path=None, data=None):
+        status = self._google_status_read(profile_id)
+        # Keep a copy in the profile file, so it syncs and the phone app can show it.
+        if path is not None and data is not None and status["state"] != "unknown":
+            stored = data.get("google_status") or {}
+            if stored.get("state") != status["state"] or abs((stored.get("last_used") or 0) - (status["last_used"] or 0)) > 3600:
+                data["google_status"] = status
+                try:
+                    path.write_text(json.dumps(data, indent=2))
+                    self.__dict__["_status_dirty"] = True
+                except OSError:
+                    pass
+        return status
+
+    def cloud_sync_details(self):
+        """Called in the background by the window: brings in client details
+        edited on the phone, and sends sign-in statuses up for the phone.
+        Throttled so it runs at most every 2 minutes."""
+        if not self.cloud.is_signed_in():
+            return {"ok": True, "changed": 0}
+        last = self.__dict__.get("_details_synced_at", 0)
+        if time.time() - last < 120:
+            return {"ok": True, "changed": 0}
+        self.__dict__["_details_synced_at"] = time.time()
+        try:
+            changed = self.cloud.merge_phone_edits(PROFILES_DIR)
+            if self.__dict__.pop("_status_dirty", False) or changed:
+                self.cloud.push_profiles(PROFILES_DIR)
+            return {"ok": True, "changed": changed}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "changed": 0, "message": str(e)}
+
+    def _google_status_read(self, profile_id):
         cache = self.__dict__.setdefault("_google_cache", {})
         udd = launcher.USER_DATA_ROOT / profile_id
         db = health._cookie_db(udd)
@@ -670,6 +702,7 @@ class Api:
                 data[key] = value
             else:
                 data.pop(key, None)
+        data["client_updated_at"] = time.time()
         path.write_text(json.dumps(data, indent=2))
         return {"ok": True, "message": self._auto_push("Client details saved")}
 
