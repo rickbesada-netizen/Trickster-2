@@ -1762,6 +1762,31 @@ class Api:
             r = self.bulk_assign_proxies(str(args.get("text") or ""))
         elif action == "generate":
             r = self.generate_profiles(args.get("count"))
+        elif action == "health_start":
+            r = self.health_run(str(args.get("scope") or "all"))
+            if r.get("ok"):
+                return True, ("a check is already running" if r.get("already") else
+                              f"checking {r.get('total', 0)} profile(s); ask for the results in a minute or two")
+        elif action == "health_report":
+            h = self.health_status()
+            if h["running"]:
+                return True, f"still checking: {h['done']} of {h['total']} done"
+            results = h["results"]
+            if not results:
+                return True, "no check has run yet - start one first"
+            bad = [x for x in results if x["proxy"].get("state") in ("failed", "mismatch")]
+            out = [x for x in results if any(v == "logged_out" for v in (x.get("login") or {}).values())]
+            lines = [f"{len(results)} checked: {len(bad)} proxy problem(s), {len(out)} logged out somewhere"]
+            lines += [f"proxy - {x['id']}: {x['proxy'].get('message', '')}" for x in bad[:8]]
+            lines += [f"logged out - {x['id']}: " + ", ".join(k for k, v in (x.get('login') or {}).items() if v == 'logged_out')
+                      for x in out[:8]]
+            return True, "\n".join(lines)
+        elif action == "backup_all":
+            r = self.backup_all()
+            if r.get("ok"):
+                return True, (f"backed up {r['done']} profile(s) to {r['folder']}"
+                              + (f", skipped {r['skipped_open']} open" if r['skipped_open'] else "")
+                              + (f", {r['failed']} failed" if r['failed'] else ""))
         else:
             return False, f"unknown action '{action}' - update Trickster on this computer"
         r = r or {}

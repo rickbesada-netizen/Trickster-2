@@ -37,11 +37,12 @@ class MainActivity : AppCompatActivity() {
         root.addView(Ui.text(this, Cloud.email ?: "", 13f, Ui.MUTED))
 
         val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        tabs.addView(Ui.button(this, "Profiles") { tab = "profiles"; reload() }, LinearLayout.LayoutParams(0, -2, 1f))
-        tabs.addView(Ui.button(this, "Computers", false) { tab = "computers"; reload() }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = 12 })
-        tabs.addView(Ui.button(this, "PC jobs", false) { tab = "jobs"; reload() }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = 12 })
-        tabs.addView(Ui.button(this, "Sync", false) { reload() }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = 12 })
-        root.addView(tabs, Ui.lp(this, 14))
+        for ((label, key) in listOf("Profiles" to "profiles", "Computers" to "computers", "Clients" to "clients",
+                                    "Team" to "team", "PC jobs" to "jobs", "Sync" to "")) {
+            tabs.addView(Ui.button(this, label, key == "profiles") { if (key.isNotEmpty()) tab = key; reload() },
+                LinearLayout.LayoutParams(-2, -2).apply { rightMargin = 12 })
+        }
+        root.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(tabs) }, Ui.lp(this, 14))
 
         search = Ui.input(this, "Search NO., name, client or account")
         search.addTextChangedListener(object : android.text.TextWatcher {
@@ -77,6 +78,15 @@ class MainActivity : AppCompatActivity() {
                 if (tab == "profiles") {
                     val p = Cloud.profiles()
                     runOnUiThread { showProfiles(p, "${p.size} profile(s) synced.") }
+                } else if (tab == "clients") {
+                    Cloud.ensureIdentity()
+                    val c = Cloud.clients()
+                    val act = try { Cloud.clientActivity() } catch (e: Exception) { emptyList() }
+                    runOnUiThread { showClients(c, act) }
+                } else if (tab == "team") {
+                    Cloud.ensureIdentity()
+                    val m = Cloud.members()
+                    runOnUiThread { showTeam(m) }
                 } else if (tab == "computers") {
                     val c = Cloud.computers()
                     val recent = try { Cloud.recentCommands() } catch (e: Exception) { emptyList() }
@@ -201,7 +211,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun computerActions(pc: Cloud.Computer) {
         AlertDialog.Builder(this).setTitle(pc.name)
-            .setItems(arrayOf("Open by NO. (e.g. 14 or 3-8 or 1,5,20-25)", "Close all profiles", "Make new profiles", "Bulk assign proxies")) { _, which ->
+            .setItems(arrayOf("Open by NO. (e.g. 14 or 3-8 or 1,5,20-25)", "Close all profiles", "Make new profiles", "Bulk assign proxies",
+                "Health check: start", "Health check: results", "Back up all profiles")) { _, which ->
                 when (which) {
                     0 -> ask("Open by NO.", "14  or  3-8  or  1,5,20-25") { v ->
                         if (v.isNotBlank()) send(pc, "manage", args = org.json.JSONObject().put("action", "open_many").put("numbers", v.trim())) }
@@ -210,10 +221,181 @@ class MainActivity : AppCompatActivity() {
                     2 -> ask("Make new profiles", "How many", "10", number = true) { v ->
                         val n = v.toIntOrNull() ?: 0
                         if (n > 0) send(pc, "manage", args = org.json.JSONObject().put("action", "generate").put("count", n)) }
+                    4 -> send(pc, "manage", args = org.json.JSONObject().put("action", "health_start"))
+                    5 -> send(pc, "manage", args = org.json.JSONObject().put("action", "health_report"))
+                    6 -> send(pc, "manage", args = org.json.JSONObject().put("action", "backup_all"))
                     else -> ask("Bulk assign proxies", "One per line: host:port:user:pass\nor 14,host:port:user:pass", multiLine = true) { v ->
                         if (v.isNotBlank()) send(pc, "manage", args = org.json.JSONObject().put("action", "bulk_proxy").put("text", v)) }
                 }
             }.show()
+    }
+
+    // ---------- Clients ----------
+    private var clientsCache: List<Cloud.Client> = emptyList()
+
+    private fun bg(work: () -> Unit, ok: String? = null) {
+        thread {
+            try {
+                work()
+                runOnUiThread { if (ok != null) Toast.makeText(this, ok, Toast.LENGTH_LONG).show(); reload() }
+            } catch (e: Exception) {
+                runOnUiThread { Toast.makeText(this, e.message ?: "Something went wrong", Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+
+    private fun showClients(c: List<Cloud.Client>, activity: List<Cloud.AuditLine>) {
+        clientsCache = c
+        if (tab != "clients") return
+        status.text = if (c.isEmpty()) "No clients yet. Add one, then send them their link." else "${c.size} client(s). Tap one for options."
+        list.removeAllViews()
+        list.addView(Ui.button(this, "+ Add client") { addClientDialog() }, Ui.lp(this, 0))
+        for (cl in c) {
+            val card = Ui.card(this)
+            card.addView(Ui.text(this, "👤 ${cl.name}", 15f, Ui.TEXT, true))
+            val bits = mutableListOf(when (cl.status) { "active" -> "Agreed"; "invited" -> "Link sent, not agreed yet"; else -> "Switched off" })
+            if (cl.hasPhone) bits.add("phone set")
+            if (cl.accessUntil.isNotBlank()) bits.add("until ${cl.accessUntil.take(10)}")
+            if (cl.profiles.isNotEmpty()) bits.add("${cl.profiles.size} profile(s)")
+            card.addView(Ui.text(this, bits.joinToString("  ·  "), 13f, if (cl.status == "active") Ui.ACCENT else Ui.MUTED))
+            for (r in cl.requests) {
+                card.addView(Ui.text(this, "${r.platform}: " + if (r.status == "received") "code arrived - tap to show" else "waiting for code",
+                    13f, if (r.status == "received") Ui.WARN else Ui.MUTED))
+            }
+            card.setOnClickListener { clientActions(cl) }
+            list.addView(card, Ui.lp(this, 8))
+        }
+        if (activity.isNotEmpty()) {
+            list.addView(Ui.text(this, "Activity", 15f, Ui.TEXT, true), Ui.lp(this, 16))
+            for (a in activity) list.addView(Ui.text(this, a.text, 13f, Ui.MUTED), Ui.lp(this, 4))
+        }
+    }
+
+    private fun shareLink(name: String, link: String) {
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, "Hi $name, here's your private Trickster link: $link"), "Send ${name}'s link"))
+    }
+
+    private fun addClientDialog() {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 24, 48, 0) }
+        val name = EditText(this).apply { hint = "Client's name" }
+        val email = EditText(this).apply { hint = "Email (optional)" }
+        box.addView(name); box.addView(email)
+        AlertDialog.Builder(this).setTitle("Add client").setView(box)
+            .setPositiveButton("Add") { _, _ ->
+                val n = name.text.toString().trim()
+                if (n.length < 2) { Toast.makeText(this, "Type the client's name first.", Toast.LENGTH_SHORT).show(); return@setPositiveButton }
+                thread {
+                    try {
+                        val link = Cloud.addClient(n, email.text.toString())
+                        runOnUiThread { reload(); shareLink(n, link) }
+                    } catch (e: Exception) {
+                        runOnUiThread { Toast.makeText(this, e.message ?: "Couldn't add", Toast.LENGTH_LONG).show() }
+                    }
+                }
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun clientActions(cl: Cloud.Client) {
+        val items = mutableListOf<Pair<String, () -> Unit>>()
+        for (r in cl.requests.filter { it.status == "received" }) items.add(act("Show ${r.platform} code") { showCode(r) })
+        if (cl.status == "active") items.add(act("Get a code") { getCode(cl) })
+        for (r in cl.requests) items.add(act("Cancel ${r.platform} request") { bg({ Cloud.cancelRequest(r.id) }, "Cancelled.") })
+        items.add(act("Send their link") { shareLink(cl.name, cl.link) })
+        items.add(act("Linked profiles") { linkProfiles(cl) })
+        items.add(act("Access end date") {
+            ask("Access for how many days?", "Days from today (empty = no end date)", number = true) { v ->
+                bg({ Cloud.setClientAccess(cl.id, v.toIntOrNull() ?: 0) }, "Saved.") } })
+        if (cl.status != "revoked") items.add(act("Switch off (erases their number and codes)") {
+            AlertDialog.Builder(this).setMessage("Switch off ${cl.name}? Their phone number and any waiting codes are erased.")
+                .setPositiveButton("Switch off") { _, _ -> bg({ Cloud.revokeClient(cl.id) }, "Switched off.") }
+                .setNegativeButton("Cancel", null).show() })
+        if (Cloud.isAdmin) items.add(act("Delete client") {
+            AlertDialog.Builder(this).setMessage("Delete ${cl.name} for good, with their history?")
+                .setPositiveButton("Delete") { _, _ -> bg({ Cloud.deleteClient(cl.id) }, "Deleted.") }
+                .setNegativeButton("Cancel", null).show() })
+        AlertDialog.Builder(this).setTitle(cl.name)
+            .setItems(items.map { it.first }.toTypedArray()) { _, i -> items[i].second() }.show()
+    }
+
+    private fun act(label: String, f: () -> Unit): Pair<String, () -> Unit> = label to f
+
+    private fun getCode(cl: Cloud.Client) {
+        val apps = cl.allowedApps
+        AlertDialog.Builder(this).setTitle("Code for which app?")
+            .setItems(apps.map { it.replaceFirstChar { c -> c.uppercase() } }.toTypedArray()) { _, i ->
+                bg({ Cloud.requestCode(cl.id, apps[i]) },
+                    "Asked. Have the ${apps[i]} code sent to ${cl.name}'s phone now; it shows here when it arrives.")
+            }.show()
+    }
+
+    private fun showCode(r: Cloud.ClientReq) {
+        thread {
+            try {
+                val code = Cloud.takeCode(r.id)
+                runOnUiThread {
+                    AlertDialog.Builder(this).setTitle("${r.platform} code")
+                        .setMessage(code?.let { "$it\n\nThis is shown once and has now been erased." } ?: "No code yet, or it was already shown.")
+                        .setPositiveButton("Done") { _, _ -> reload() }.show()
+                }
+            } catch (e: Exception) {
+                runOnUiThread { Toast.makeText(this, e.message ?: "Couldn't get the code", Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+
+    private fun linkProfiles(cl: Cloud.Client) {
+        val ids = all.map { it.id }
+        if (ids.isEmpty()) { Toast.makeText(this, "Sync your profiles first (Profiles tab).", Toast.LENGTH_LONG).show(); return }
+        val checked = ids.map { it in cl.profiles }.toBooleanArray()
+        val start = checked.copyOf()
+        AlertDialog.Builder(this).setTitle("${cl.name}'s profiles")
+            .setMultiChoiceItems(all.map { "${it.number}. ${it.id}" }.toTypedArray(), checked) { _, i, on -> checked[i] = on }
+            .setPositiveButton("Save") { _, _ ->
+                bg({ for (i in ids.indices) if (checked[i] != start[i]) Cloud.linkProfile(cl.id, ids[i], checked[i]) }, "Saved.")
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    // ---------- Team ----------
+    private fun showTeam(m: List<Cloud.Member>) {
+        if (tab != "team") return
+        status.text = "${m.size} member(s). You're ${Cloud.role}."
+        list.removeAllViews()
+        if (Cloud.isAdmin) {
+            list.addView(Ui.button(this, "+ Invite someone") {
+                AlertDialog.Builder(this).setTitle("Invite as").setItems(arrayOf("Staff", "Admin")) { _, i ->
+                    val role = if (i == 0) "staff" else "admin"
+                    thread {
+                        try {
+                            val code = Cloud.createInvite(role)
+                            runOnUiThread {
+                                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,
+                                    "Join my Trickster team: sign in to Trickster, open Members & Invites and enter this code: $code"), "Send invite code $code"))
+                            }
+                        } catch (e: Exception) {
+                            runOnUiThread { Toast.makeText(this, e.message ?: "Couldn't create an invite", Toast.LENGTH_LONG).show() }
+                        }
+                    }
+                }.show()
+            }, Ui.lp(this, 0))
+        }
+        for (mem in m) {
+            val card = Ui.card(this)
+            card.addView(Ui.text(this, mem.email + if (mem.isYou) "  (you)" else "", 15f, Ui.TEXT, true))
+            card.addView(Ui.text(this, mem.role.replaceFirstChar { it.uppercase() }, 13f, Ui.MUTED))
+            if (Cloud.isAdmin && !mem.isYou && mem.role != "owner") card.setOnClickListener {
+                AlertDialog.Builder(this).setTitle(mem.email).setItems(arrayOf("Make staff", "Make admin", "Remove from team")) { _, i ->
+                    when (i) {
+                        0 -> bg({ Cloud.setMemberRole(mem.userId, "staff") }, "Updated.")
+                        1 -> bg({ Cloud.setMemberRole(mem.userId, "admin") }, "Updated.")
+                        else -> AlertDialog.Builder(this).setMessage("Remove ${mem.email} from your team?")
+                            .setPositiveButton("Remove") { _, _ -> bg({ Cloud.removeMember(mem.userId) }, "Removed.") }
+                            .setNegativeButton("Cancel", null).show()
+                    }
+                }.show()
+            }
+            list.addView(card, Ui.lp(this, 8))
+        }
     }
 
     /** Picks which computer does a profile change: its home computer if online, else asks. */
