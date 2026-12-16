@@ -353,7 +353,7 @@ class BrowserActivity : AppCompatActivity() {
             urls.add(item.optString("url"))
         }
         AlertDialog.Builder(this).setTitle("This profile's library")
-            .setItems(arrayOf("Open saved item", "Manage bookmarks", "Clear browsing history")) { _, which ->
+            .setItems(arrayOf("Open saved item", "Manage bookmarks", "Clear browsing history", "Share bookmarks")) { _, which ->
                 when (which) {
                     0 -> if (labels.isEmpty()) {
                         android.widget.Toast.makeText(this, "No bookmarks or history yet.", android.widget.Toast.LENGTH_SHORT).show()
@@ -364,8 +364,34 @@ class BrowserActivity : AppCompatActivity() {
                     2 -> AlertDialog.Builder(this).setMessage("Clear this profile's browsing history? Bookmarks and saved website logins will not be changed.")
                         .setPositiveButton("Clear") { _, _ -> browserLibrary.clearHistory(); android.widget.Toast.makeText(this, "History cleared.", android.widget.Toast.LENGTH_SHORT).show() }
                         .setNegativeButton("Cancel", null).show()
+                    3 -> shareBookmarks()
                 }
             }.setNegativeButton("Close", null).show()
+    }
+
+    /** Shares only bookmark titles and URLs; it never exports cookies, passwords, or profile identity. */
+    private fun shareBookmarks() {
+        val rows = browserLibrary.bookmarks()
+        if (rows.length() == 0) {
+            android.widget.Toast.makeText(this, "No bookmarks to share.", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val text = buildString {
+            append("Trickster bookmarks\\n\\n")
+            for (i in 0 until rows.length()) {
+                val item = rows.optJSONObject(i) ?: continue
+                append(item.optString("title", item.optString("url")))
+                append('\\n')
+                append(item.optString("url"))
+                append("\\n\\n")
+            }
+        }.trim()
+        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(android.content.Intent.EXTRA_SUBJECT, "Trickster bookmarks")
+            putExtra(android.content.Intent.EXTRA_TEXT, text)
+        }
+        startActivity(android.content.Intent.createChooser(intent, "Share bookmarks"))
     }
 
     private fun manageBookmarks() {
