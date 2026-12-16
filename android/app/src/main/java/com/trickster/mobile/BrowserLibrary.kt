@@ -55,4 +55,55 @@ class BrowserLibrary(context: Context, profileId: String) {
     }
 
     @Synchronized fun clearHistory() { prefs.edit().remove("history").apply() }
+
+    /** Named sets of tabs. Only addresses and titles are kept, never logins. */
+    @Synchronized fun tabSets(): JSONArray = JSONArray(prefs.getString("tab_sets", "[]") ?: "[]")
+
+    @Synchronized fun saveTabSet(name: String, tabs: JSONArray, active: Int) {
+        val next = JSONArray().put(JSONObject().put("name", name).put("tabs", tabs).put("active", active)
+            .put("savedAt", System.currentTimeMillis()))
+        val rows = tabSets()
+        for (i in 0 until rows.length()) {
+            val old = rows.optJSONObject(i) ?: continue
+            if (old.optString("name") != name && next.length() < 30) next.put(old)
+        }
+        prefs.edit().putString("tab_sets", next.toString()).apply()
+    }
+
+    @Synchronized fun removeTabSet(name: String) {
+        val next = JSONArray(); val rows = tabSets()
+        for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { if (it.optString("name") != name) next.put(it) }
+        prefs.edit().putString("tab_sets", next.toString()).apply()
+    }
+
+    var blockTrackers: Boolean
+        get() = prefs.getBoolean("block_trackers", true)
+        set(v) { prefs.edit().putBoolean("block_trackers", v).apply() }
+    var httpsOnly: Boolean
+        get() = prefs.getBoolean("https_only", false)
+        set(v) { prefs.edit().putBoolean("https_only", v).apply() }
+    var blockedTotal: Int
+        get() = prefs.getInt("blocked_total", 0)
+        set(v) { prefs.edit().putInt("blocked_total", v).apply() }
+
+    /** Never includes passwords, website logins, history, proxies or fingerprint settings. */
+    fun exportText(): String = JSONObject().put("bookmarks", bookmarks()).put("tab_sets", tabSets())
+        .put("block_trackers", blockTrackers).put("https_only", httpsOnly).toString()
+
+    /** Adds what's missing and keeps everything already here. */
+    @Synchronized fun importText(text: String) {
+        val o = JSONObject(text)
+        o.optJSONArray("bookmarks")?.let { rows ->
+            for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { addBookmark(it.optString("url"), it.optString("title")) }
+        }
+        o.optJSONArray("tab_sets")?.let { rows ->
+            val have = tabSets().let { t -> (0 until t.length()).mapNotNull { t.optJSONObject(it)?.optString("name") } }
+            for (i in rows.length() - 1 downTo 0) rows.optJSONObject(i)?.let {
+                val tabs = it.optJSONArray("tabs")
+                if (tabs != null && it.optString("name") !in have) saveTabSet(it.optString("name"), tabs, it.optInt("active"))
+            }
+        }
+        blockTrackers = o.optBoolean("block_trackers", blockTrackers)
+        httpsOnly = o.optBoolean("https_only", httpsOnly)
+    }
 }

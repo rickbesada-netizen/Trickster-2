@@ -64,6 +64,16 @@ class MainActivity : AppCompatActivity() {
         root.addView(Ui.button(this, "Check for updates", false) {
             VersionGate.checkForUpdates(this)
         }, Ui.lp(this, 8))
+        val lockBtn = Ui.button(this, "", false) {}
+        fun lockLabel() { lockBtn.text = if (AppLock.enabled(this)) "App lock: on" else "App lock: off" }
+        lockLabel()
+        lockBtn.setOnClickListener {
+            val on = !AppLock.enabled(this)
+            if (on && !AppLock.available(this)) {
+                Toast.makeText(this, "Set up a screen lock on this phone first.", Toast.LENGTH_LONG).show()
+            } else { AppLock.setEnabled(this, on); lockLabel() }
+        }
+        root.addView(lockBtn, Ui.lp(this, 8))
         root.addView(Ui.button(this, "Sign out", false) {
             Cloud.signOut(); startActivity(Intent(this, LoginActivity::class.java)); finish()
         }, Ui.lp(this, 8).apply { bottomMargin = Ui.dp(this@MainActivity, 16) })
@@ -72,6 +82,9 @@ class MainActivity : AppCompatActivity() {
         showProfiles(Cloud.cachedProfiles(), "Showing the last synced list...")
         reload()
     }
+
+    override fun onStart() { super.onStart(); AppLock.onStart(this, LockActivity::class.java) }
+    override fun onStop() { AppLock.onStop(); super.onStop() }
 
     private fun reload() {
         Ui.show(search, tab == "profiles"); Ui.show(attentionBtn.parent as android.view.View, tab == "profiles")
@@ -440,7 +453,11 @@ class MainActivity : AppCompatActivity() {
             .setItems(arrayOf("Open on this phone", "Open on a computer", "Close on a computer", "Fingerprint details",
                 "Client details", "Rename", "Group", "Proxy", "Run on my PC (a job)")) { _, which ->
                 when (which) {
-                    0 -> startActivity(Intent(this, BrowserActivity::class.java).putExtra("profile", p.id))
+                    0 -> {
+                        AppLock.stayingInside()
+                        startActivity(Intent(this, BrowserActivity::class.java).putExtra("profile", p.id)
+                            .putExtra(AppLock.EXTRA_UNLOCKED, true))
+                    }
                     3 -> fingerprintDialog(p)
                     1 -> withComputer(p) { pc -> send(pc, "open", p.id) }
                     2 -> withComputer(p) { pc -> send(pc, "close", p.id) }
