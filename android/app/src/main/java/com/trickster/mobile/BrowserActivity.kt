@@ -18,7 +18,9 @@ import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.Autocomplete
 import androidx.appcompat.app.AlertDialog
+import org.mozilla.geckoview.StorageController
 import org.mozilla.geckoview.WebExtension
+import org.mozilla.geckoview.WebResponse
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.concurrent.thread
@@ -31,11 +33,23 @@ import java.io.File
  * stops that process, so the next profile starts clean with its own proxy.
  */
 class BrowserActivity : AppCompatActivity() {
+    private companion object { const val MAX_TABS = 20 }
+
     private lateinit var view: GeckoView
-    private lateinit var session: GeckoSession
+    private val tabs = ArrayList<Tab>()
+    private lateinit var tab: Tab
+    private val session: GeckoSession get() = tab.session
+    private var canBack: Boolean get() = tab.canBack; set(v) { tab.canBack = v }
+    private var pagePort: WebExtension.Port? get() = tab.pagePort; set(v) { tab.pagePort = v }
+    private var pageOrigin: String get() = tab.pageOrigin; set(v) { tab.pageOrigin = v }
+    private var loginHelper: WebExtension? = null
+    private lateinit var tabsBtn: android.widget.Button
+    private lateinit var findBar: LinearLayout
+    private lateinit var findText: EditText
+    private lateinit var progressBar: ProgressBar
+    private lateinit var downloads: Downloads
     private lateinit var address: EditText
     private var runtime: GeckoRuntime? = null
-    private var canBack = false
     private lateinit var statusLine: android.widget.TextView
     private var port: WebExtension.Port? = null
     private var cookies: JSONArray? = null
@@ -46,8 +60,6 @@ class BrowserActivity : AppCompatActivity() {
     private lateinit var fillBar: LinearLayout
     private lateinit var store: PasswordStore
     private lateinit var helperLine: android.widget.TextView
-    private var pagePort: WebExtension.Port? = null
-    private var pageOrigin = ""
     private var lastPrompt = ""
     private var proxyUser = ""
     private var proxyPass = ""
@@ -56,6 +68,8 @@ class BrowserActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Cloud.init(this)
+        // Only a fresh launch from the unlocked app skips the lock; a restored screen never does.
+        if (savedInstanceState == null && intent.getBooleanExtra(AppLock.EXTRA_UNLOCKED, false)) AppLock.markUnlocked()
         // Don't let an out-of-date build open a browsing session (belt-and-
         // suspenders alongside the check in MainActivity).
         VersionGate.check(this)
@@ -90,36 +104,10 @@ class BrowserActivity : AppCompatActivity() {
         store = PasswordStore(this, pid)
         browserLibrary = BrowserLibrary(this, pid)
 
-        val settings = GeckoSessionSettings.Builder().apply {
-            // No user-agent override: this engine is Firefox, and claiming to be Chrome on a Mac makes
-            // Google's sign-in refuse it ("browser may not be secure"). It identifies as what it is.
-            usePrivateMode(false)
-        }.build()
-        session = GeckoSession(settings)
-
-        session.navigationDelegate = object : GeckoSession.NavigationDelegate {
-            override fun onLocationChange(s: GeckoSession, url: String?, perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>, hasUserGesture: Boolean) {
-                if (url != null) {
-                    address.setText(url)
-                    if (url.startsWith("http://") || url.startsWith("https://")) browserLibrary.addHistory(url)
-                }
-            }
-            override fun onCanGoBack(s: GeckoSession, canGoBack: Boolean) { canBack = canGoBack }
-        }
-        val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
-        session.progressDelegate = object : GeckoSession.ProgressDelegate {
-            override fun onProgressChange(s: GeckoSession, p: Int) {
-                progress.progress = p; progress.visibility = if (p in 1..99) View.VISIBLE else View.GONE
-            }
-        }
-        // proxy sign-in
-        session.promptDelegate = object : GeckoSession.PromptDelegate {
-            override fun onAuthPrompt(s: GeckoSession, prompt: GeckoSession.PromptDelegate.AuthPrompt): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
-                return if (proxyUser.isNotEmpty()) GeckoResult.fromValue(prompt.confirm(proxyUser, proxyPass))
-                else GeckoResult.fromValue(prompt.dismiss())
-            }
-        }
-        session.open(runtime!!)
+        downloads = Downloads(this)
+        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
+        tab = Tab(null).also { tabs.add(it) }
+        tab.session.open(runtime!!)
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.BG) }
         val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(8, 36, 8, 8) }
@@ -134,20 +122,22 @@ class BrowserActivity : AppCompatActivity() {
         bar.addView(address, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = 6; rightMargin = 6 })
         bar.addView(Ui.button(this, "Reload", false) { session.reload() },
             LinearLayout.LayoutParams(Ui.dp(this, 58), -2))
-        bar.addView(Ui.button(this, "Close", false) { finish() }, LinearLayout.LayoutParams(-2, -2))
+        bar.addView(Ui.button(this, "Close", false) { askToClose() }, LinearLayout.LayoutParams(-2, -2))
         view = GeckoView(this)
         view.setSession(session)
         val title = Ui.text(this, pid, 15f, Ui.TEXT, true).apply { setPadding(24, 30, 24, 0) }
         val titleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         titleRow.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
-        titleRow.addView(Ui.button(this, "Bookmark", false) { bookmarkCurrentPage() }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 24; rightMargin = 8 })
-        titleRow.addView(Ui.button(this, "Library", false) { libraryDialog() }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 24; rightMargin = 8 })
+        tabsBtn = Ui.button(this, "Tabs 1", false) { tabsDialog() }
+        titleRow.addView(tabsBtn, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 24; rightMargin = 8 })
         titleRow.addView(Ui.button(this, "Passwords", false) { passwordsDialog() }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 24; rightMargin = 8 })
+        titleRow.addView(Ui.button(this, "Menu", false) { menuDialog() }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 24; rightMargin = 8 })
         statusLine = Ui.text(this, "Loading your saved logins from the cloud...", 12f, Ui.MUTED).apply { setPadding(24, 0, 24, 4) }
         helperLine = Ui.text(this, "Password helper: waiting for a page...", 12f, Ui.MUTED).apply { setPadding(24, 0, 24, 4) }
         bar.setPadding(8, 8, 8, 8)
         fillBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE; setPadding(8, 4, 8, 4) }
-        root.addView(titleRow); root.addView(statusLine); root.addView(helperLine); root.addView(fillBar); root.addView(bar); root.addView(progress, LinearLayout.LayoutParams(-1, Ui.dp(this, 3)))
+        root.addView(titleRow); root.addView(statusLine); root.addView(helperLine); root.addView(fillBar); root.addView(bar); root.addView(progressBar, LinearLayout.LayoutParams(-1, Ui.dp(this, 3)))
+        buildFindBar(); root.addView(findBar)
         root.addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
 
@@ -176,18 +166,8 @@ class BrowserActivity : AppCompatActivity() {
 
         runtime!!.webExtensionController.ensureBuiltIn("resource://android/assets/messaging/", "logins@trickster.app")
             .accept({ ext ->
-                ext?.let { e -> session.webExtensionController.setMessageDelegate(e, object : WebExtension.MessageDelegate {
-                    override fun onConnect(p: WebExtension.Port) {
-                        pagePort = p
-                        p.setDelegate(object : WebExtension.PortDelegate {
-                            override fun onPortMessage(message: Any, p2: WebExtension.Port) {
-                                val m = message as? JSONObject ?: return
-                                runOnUiThread { onPageMessage(m) }
-                            }
-                            override fun onDisconnect(p2: WebExtension.Port) { if (pagePort === p2) pagePort = null }
-                        })
-                    }
-                }, "trickster-page") }
+                loginHelper = ext
+                tabs.forEach { linkLoginHelper(it) }
                 ext?.setMessageDelegate(object : WebExtension.MessageDelegate {
                     override fun onConnect(p: WebExtension.Port) {
                         port = p
@@ -208,6 +188,235 @@ class BrowserActivity : AppCompatActivity() {
             }, { runOnUiThread { statusLine.text = "Couldn't start the login helper."; openStart() } })
         Handler(Looper.getMainLooper()).postDelayed({ if (!loaded) { statusLine.text = "Opened without the saved logins (took too long)."; openStart() } }, 10000)
     }
+
+    /** One open page. All tabs share this profile's logins and proxy. */
+    private inner class Tab(var waitingUrl: String?, val openedByPage: Boolean = false) {
+        // No user-agent override: this engine is Firefox, and claiming to be Chrome on a Mac makes
+        // Google's sign-in refuse it ("browser may not be secure"). It identifies as what it is.
+        val session = GeckoSession(GeckoSessionSettings.Builder().usePrivateMode(false).build())
+        var url = waitingUrl ?: ""
+        var title = ""
+        var canBack = false
+        var progress = 0
+        var pagePort: WebExtension.Port? = null
+        var pageOrigin = ""
+        val current get() = this === this@BrowserActivity.tab
+        val label get() = title.ifBlank { url.substringAfter("://").ifBlank { "New tab" } }
+
+        init {
+            session.navigationDelegate = object : GeckoSession.NavigationDelegate {
+                override fun onLocationChange(s: GeckoSession, url: String?, perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>, hasUserGesture: Boolean) {
+                    if (url == null || (url == "about:blank" && waitingUrl != null)) return
+                    this@Tab.url = url; title = ""
+                    if (current) address.setText(url)
+                    if (url.startsWith("http://") || url.startsWith("https://")) browserLibrary.addHistory(url)
+                }
+                override fun onCanGoBack(s: GeckoSession, canGoBack: Boolean) { canBack = canGoBack }
+                override fun onNewSession(s: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
+                    if (tabs.size >= MAX_TABS) { s.loadUri(uri); return null }
+                    val t = Tab(null, openedByPage = true).also { it.url = uri; tabs.add(it); linkLoginHelper(it) }
+                    Handler(Looper.getMainLooper()).post { if (t in tabs) select(t) }
+                    return GeckoResult.fromValue(t.session)   // the engine opens this one itself
+                }
+            }
+            session.progressDelegate = object : GeckoSession.ProgressDelegate {
+                override fun onProgressChange(s: GeckoSession, p: Int) { progress = p; if (current) showProgress() }
+            }
+            session.contentDelegate = object : GeckoSession.ContentDelegate {
+                override fun onTitleChange(s: GeckoSession, t: String?) { title = t ?: "" }
+                override fun onCloseRequest(s: GeckoSession) { closeTab(this@Tab) }
+                override fun onExternalResponse(s: GeckoSession, response: WebResponse) { downloads.offer(response) }
+                override fun onCrash(s: GeckoSession) { recover() }
+                override fun onKill(s: GeckoSession) { recover() }
+            }
+            session.promptDelegate = object : GeckoSession.PromptDelegate {
+                override fun onAuthPrompt(s: GeckoSession, prompt: GeckoSession.PromptDelegate.AuthPrompt): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
+                    // The proxy's password is only for the proxy, never for a website that asks for one.
+                    val fromProxy = prompt.authOptions.flags and GeckoSession.PromptDelegate.AuthPrompt.AuthOptions.Flags.PROXY != 0
+                    return if (fromProxy && proxyUser.isNotEmpty()) GeckoResult.fromValue(prompt.confirm(proxyUser, proxyPass))
+                    else GeckoResult.fromValue(prompt.dismiss())
+                }
+            }
+        }
+
+        /** Android may stop a page to free memory; it loads again when you look at it. */
+        private fun recover() {
+            waitingUrl = url.ifBlank { null }; pagePort = null
+            if (current) wake()
+        }
+
+        fun wake() {
+            if (!session.isOpen) { if (openedByPage && waitingUrl == null) return; session.open(runtime!!) }
+            waitingUrl?.let { waitingUrl = null; session.loadUri(it) }
+        }
+    }
+
+    private fun linkLoginHelper(t: Tab) {
+        val ext = loginHelper ?: return
+        t.session.webExtensionController.setMessageDelegate(ext, object : WebExtension.MessageDelegate {
+            override fun onConnect(p: WebExtension.Port) {
+                t.pagePort = p
+                p.setDelegate(object : WebExtension.PortDelegate {
+                    override fun onPortMessage(message: Any, p2: WebExtension.Port) {
+                        val m = message as? JSONObject ?: return
+                        runOnUiThread { if (t === tab) onPageMessage(m) else t.pageOrigin = m.optString("origin", t.pageOrigin) }
+                    }
+                    override fun onDisconnect(p2: WebExtension.Port) { if (t.pagePort === p2) t.pagePort = null }
+                })
+            }
+        }, "trickster-page")
+    }
+
+    private fun showProgress() {
+        progressBar.progress = tab.progress
+        progressBar.visibility = if (tab.progress in 1..99) View.VISIBLE else View.GONE
+    }
+
+    private fun updateTabsButton() { tabsBtn.text = "Tabs ${tabs.size}" }
+
+    private fun select(t: Tab) {
+        if (t !== tab) {
+            closeFind()
+            tab.session.setActive(false)
+            view.releaseSession()
+            tab = t
+            view.setSession(t.session)
+        }
+        t.wake()
+        t.session.setActive(true)
+        address.setText(t.url)
+        fillBar.visibility = View.GONE
+        showProgress(); updateTabsButton()
+    }
+
+    private fun newTab(url: String) {
+        if (tabs.size >= MAX_TABS) { toast("Close a tab first. The limit is $MAX_TABS."); return }
+        select(Tab(url).also { tabs.add(it); linkLoginHelper(it) })
+    }
+
+    private fun closeTab(t: Tab) {
+        val i = tabs.indexOf(t); if (i < 0) return
+        if (tabs.size == 1) { newTab(startUrl) }
+        tabs.remove(t)
+        if (t === tab) select(tabs[minOf(i, tabs.size - 1)]) else updateTabsButton()
+        t.session.close()
+    }
+
+    private fun toast(s: String) = android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show()
+
+    private fun tabsDialog() {
+        val shown = tabs.toList()
+        AlertDialog.Builder(this).setTitle("Tabs in this profile")
+            .setItems(shown.map { (if (it === tab) "● " else "") + it.label }.toTypedArray()) { _, i -> if (shown[i] in tabs) select(shown[i]) }
+            .setPositiveButton("New tab") { _, _ -> newTab(startUrl) }
+            .setNegativeButton("Close this tab") { _, _ -> closeTab(tab) }
+            .setNeutralButton("Done", null).show()
+    }
+
+    private fun menuDialog() {
+        AlertDialog.Builder(this).setTitle("Menu")
+            .setItems(arrayOf("Bookmark this page", "Bookmarks and history", "Saved tab sets", "Find in page",
+                "Downloads", "Clear this profile's site data")) { _, i ->
+                when (i) {
+                    0 -> bookmarkCurrentPage()
+                    1 -> libraryDialog()
+                    2 -> tabSetsDialog()
+                    3 -> { findBar.visibility = View.VISIBLE; findText.requestFocus() }
+                    4 -> try { startActivity(android.content.Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)) }
+                         catch (e: android.content.ActivityNotFoundException) { toast("Look in your Files app, under Downloads.") }
+                    5 -> clearSiteData()
+                }
+            }.setNegativeButton("Close", null).show()
+    }
+
+    private fun tabSetsDialog() {
+        val rows = browserLibrary.tabSets()
+        val sets = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
+        AlertDialog.Builder(this).setTitle(if (sets.isEmpty()) "No saved tab sets yet" else "Saved tab sets")
+            .setItems(sets.map { "${it.optString("name")} (${it.optJSONArray("tabs")?.length() ?: 0} tabs)" }.toTypedArray()) { _, i -> tabSetActions(sets[i]) }
+            .setPositiveButton("Save open tabs") { _, _ -> saveTabSet() }
+            .setNegativeButton("Close", null).show()
+    }
+
+    private fun isWeb(url: String) = url.startsWith("http://") || url.startsWith("https://")
+
+    private fun saveTabSet() {
+        val keep = tabs.filter { isWeb(it.url) }
+        if (keep.isEmpty()) { toast("Open a website first."); return }
+        val list = JSONArray()
+        keep.forEach { list.put(JSONObject().put("url", it.url).put("title", it.title)) }
+        val active = keep.indexOf(tab).coerceAtLeast(0)
+        val name = EditText(this).apply { setSingleLine(true); hint = "Name" }
+        AlertDialog.Builder(this).setTitle("Save ${keep.size} open tab(s)").setView(name)
+            .setMessage("Using a name you already have replaces that set.")
+            .setPositiveButton("Save") { _, _ ->
+                browserLibrary.saveTabSet(name.text.toString().trim().ifBlank { "Tabs" }, list, active); toast("Tabs saved.")
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun tabSetActions(set: JSONObject) {
+        val name = set.optString("name")
+        AlertDialog.Builder(this).setTitle(name).setItems(arrayOf("Open (closes the tabs open now)", "Delete")) { _, i ->
+            if (i == 0) restoreTabSet(set) else { browserLibrary.removeTabSet(name); toast("Deleted.") }
+        }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun restoreTabSet(set: JSONObject) {
+        val rows = set.optJSONArray("tabs") ?: return
+        val fresh = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
+            .filter { isWeb(it.optString("url")) }.take(MAX_TABS)
+            .map { o -> Tab(o.optString("url")).also { it.title = o.optString("title") } }
+        if (fresh.isEmpty()) return
+        val old = tabs.toList()
+        tabs.clear(); tabs.addAll(fresh); fresh.forEach { linkLoginHelper(it) }
+        select(fresh[set.optInt("active").coerceIn(0, fresh.size - 1)])   // the others load when you open them
+        old.forEach { it.session.close() }
+    }
+
+    private fun buildFindBar() {
+        findBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; visibility = View.GONE; setPadding(8, 0, 8, 8) }
+        findText = Ui.input(this, "Find in page").apply {
+            imeOptions = EditorInfo.IME_ACTION_SEARCH; textSize = 14f
+            setOnEditorActionListener { _, _, _ -> find(0); true }
+        }
+        findBar.addView(findText, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = 6 })
+        findBar.addView(Ui.button(this, "Prev", false) { find(GeckoSession.FINDER_FIND_BACKWARDS) }, LinearLayout.LayoutParams(Ui.dp(this, 58), -2))
+        findBar.addView(Ui.button(this, "Next", false) { find(0) }, LinearLayout.LayoutParams(Ui.dp(this, 58), -2))
+        findBar.addView(Ui.button(this, "Done", false) { closeFind() }, LinearLayout.LayoutParams(Ui.dp(this, 58), -2))
+    }
+
+    private fun find(flags: Int) {
+        val q = findText.text.toString(); if (q.isEmpty()) return
+        session.finder.displayFlags = GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL
+        session.finder.find(q, flags).accept { r -> if (r != null && !r.found) toast("Not found on this page.") }
+    }
+
+    private fun closeFind() {
+        if (findBar.visibility == View.GONE) return
+        findBar.visibility = View.GONE
+        if (session.isOpen) session.finder.clear()
+    }
+
+    private fun clearSiteData() {
+        AlertDialog.Builder(this).setTitle("Clear this profile's site data?")
+            .setMessage("This signs the profile out of every website on this phone and clears its history. Bookmarks, saved passwords and your PC are not changed.")
+            .setPositiveButton("Clear") { _, _ ->
+                val what = StorageController.ClearFlags.COOKIES or StorageController.ClearFlags.DOM_STORAGES or
+                    StorageController.ClearFlags.ALL_CACHES or StorageController.ClearFlags.AUTH_SESSIONS
+                runtime!!.storageController.clearData(what).accept(
+                    { browserLibrary.clearHistory(); session.reload(); toast("Site data cleared.") },
+                    { toast("Couldn't clear the site data.") })
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun askToClose() {
+        if (downloads.active == 0) { finish(); return }
+        AlertDialog.Builder(this).setMessage("A download is still running. Closing this profile will stop it.")
+            .setPositiveButton("Close anyway") { _, _ -> finish() }.setNegativeButton("Keep open", null).show()
+    }
+
+    override fun onStart() { super.onStart(); AppLock.onStart(this, BrowserLockActivity::class.java) }
+    override fun onStop() { AppLock.onStop(); super.onStop() }
 
     private fun trySend() {
         val c = cookies ?: return
@@ -471,13 +680,14 @@ class BrowserActivity : AppCompatActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_BACK && canBack) { session.goBack(); return true }
+        if (keyCode == KeyEvent.KEYCODE_BACK && ::tab.isInitialized && canBack) { session.goBack(); return true }
+        if (keyCode == KeyEvent.KEYCODE_BACK && ::tab.isInitialized) { if (tabs.size > 1) closeTab(tab) else askToClose(); return true }
         return super.onKeyDown(keyCode, event)
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        try { session.close() } catch (e: Exception) { }
+        for (t in tabs) try { t.session.close() } catch (e: Exception) { }
         try { runtime?.shutdown() } catch (e: Exception) { }
         // let it save logins, then end this browser process so the next profile starts fresh
         Handler(Looper.getMainLooper()).postDelayed({ android.os.Process.killProcess(android.os.Process.myPid()) }, 4000)

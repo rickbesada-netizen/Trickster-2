@@ -18,6 +18,9 @@
             </intent-filter>
         </activity>
         <activity android:name=".MainActivity" android:exported="false" />
+        <activity android:name=".LockActivity" android:exported="false" android:excludeFromRecents="true" />
+        <activity android:name=".BrowserLockActivity" android:exported="false" android:process=":browser"
+            android:excludeFromRecents="true" />
         <activity android:name=".BrowserActivity" android:exported="false" android:process=":browser"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:windowSoftInputMode="adjustResize" />

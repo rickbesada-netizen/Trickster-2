@@ -55,4 +55,24 @@ class BrowserLibrary(context: Context, profileId: String) {
     }
 
     @Synchronized fun clearHistory() { prefs.edit().remove("history").apply() }
+
+    /** Named sets of tabs. Only addresses and titles are kept, never logins. */
+    @Synchronized fun tabSets(): JSONArray = JSONArray(prefs.getString("tab_sets", "[]") ?: "[]")
+
+    @Synchronized fun saveTabSet(name: String, tabs: JSONArray, active: Int) {
+        val next = JSONArray().put(JSONObject().put("name", name).put("tabs", tabs).put("active", active)
+            .put("savedAt", System.currentTimeMillis()))
+        val rows = tabSets()
+        for (i in 0 until rows.length()) {
+            val old = rows.optJSONObject(i) ?: continue
+            if (old.optString("name") != name && next.length() < 30) next.put(old)
+        }
+        prefs.edit().putString("tab_sets", next.toString()).apply()
+    }
+
+    @Synchronized fun removeTabSet(name: String) {
+        val next = JSONArray(); val rows = tabSets()
+        for (i in 0 until rows.length()) rows.optJSONObject(i)?.let { if (it.optString("name") != name) next.put(it) }
+        prefs.edit().putString("tab_sets", next.toString()).apply()
+    }
 }
