@@ -437,10 +437,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun chooseAction(p: Cloud.Profile) {
         AlertDialog.Builder(this).setTitle(p.id)
-            .setItems(arrayOf("Open on this phone", "Open on a computer", "Close on a computer", "Client details",
-                "Rename", "Group", "Proxy", "Run on my PC (a job)")) { _, which ->
+            .setItems(arrayOf("Open on this phone", "Open on a computer", "Close on a computer", "Fingerprint details",
+                "Client details", "Rename", "Group", "Proxy", "Run on my PC (a job)")) { _, which ->
                 when (which) {
                     0 -> startActivity(Intent(this, BrowserActivity::class.java).putExtra("profile", p.id))
+                    3 -> fingerprintDialog(p)
                     1 -> withComputer(p) { pc -> send(pc, "open", p.id) }
                     2 -> withComputer(p) { pc -> send(pc, "close", p.id) }
                     3 -> clientDialog(p)
@@ -454,6 +455,53 @@ class MainActivity : AppCompatActivity() {
                     else -> queueDialog(p)
                 }
             }.show()
+    }
+
+    /**
+     * Read-only view of the saved fingerprint configuration. Android browsing uses
+     * GeckoView, so this screen explicitly distinguishes the saved Chromium profile
+     * settings from properties the Android engine can apply on-device.
+     */
+    private fun fingerprintDialog(p: Cloud.Profile) {
+        val cfg = p.config
+        val viewport = cfg.optJSONObject("viewport") ?: org.json.JSONObject()
+        val platform = cfg.optString("platform", "Not set")
+        val ua = cfg.optString("user_agent", "Not set")
+        val locale = cfg.optString("locale", "Not set")
+        val timezone = cfg.optString("timezone_id", "Not set")
+        val gpu = cfg.optString("webgl_renderer", "Not set")
+        val cores = cfg.optInt("hardware_concurrency", 0).let { if (it > 0) it.toString() else "Not set" }
+        val memory = cfg.optInt("device_memory", 0).let { if (it > 0) "$it GB" else "Not set" }
+        val width = viewport.optInt("width", 0)
+        val height = viewport.optInt("height", 0)
+        val screen = if (width > 0 && height > 0) "$width × $height" else "Not set"
+        val scale = cfg.optDouble("device_scale_factor", 0.0).let { if (it > 0) it.toString() else "Not set" }
+        val details = listOf(
+            "Saved profile fingerprint",
+            "Platform: $platform",
+            "User agent: $ua",
+            "Viewport: $screen",
+            "Device scale factor: $scale",
+            "CPU cores: $cores",
+            "Device memory: $memory",
+            "WebGL renderer: $gpu",
+            "Language: $locale",
+            "Timezone: $timezone",
+            "",
+            "Engine compatibility",
+            "Windows: uses the saved Chromium fingerprint settings.",
+            "Android: this phone opens the profile in Firefox GeckoView. The saved Chromium user-agent and WebGL values are not forced onto GeckoView, so the browser identifies its actual engine."
+        ).joinToString("\\n")
+        val body = TextView(this).apply {
+            text = details
+            textSize = 13f
+            setTextColor(Ui.TEXT)
+            setPadding(48, 24, 48, 24)
+            setTextIsSelectable(true)
+        }
+        val scroll = ScrollView(this).apply { addView(body) }
+        AlertDialog.Builder(this).setTitle("Fingerprint · ${p.id}").setView(scroll)
+            .setPositiveButton("Done", null).show()
     }
 
     private fun proxyDialog(p: Cloud.Profile) {
