@@ -47,6 +47,60 @@ object VersionGate {
         }
     }
 
+    // User-triggered update check. Unlike the startup version gate, this never
+    // blocks the app: it reports the result and lets the user choose whether to update.
+    fun checkForUpdates(activity: Activity) {
+        val checking = AlertDialog.Builder(activity)
+            .setTitle("Checking for updates")
+            .setMessage("Looking for the latest Android version of Trickster...")
+            .setCancelable(false)
+            .create()
+        checking.show()
+        thread {
+            try {
+                val conn = (URL(VERSION_URL).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = true
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    setRequestProperty("User-Agent", "Trickster")
+                }
+                val latest = JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optInt("build", 0)
+                val current = currentBuild(activity)
+                activity.runOnUiThread {
+                    if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                    checking.dismiss()
+                    if (latest <= 0) {
+                        AlertDialog.Builder(activity).setTitle("Couldn't check for updates")
+                            .setMessage("The update server did not return a valid version number. Try again later.")
+                            .setPositiveButton("OK", null).show()
+                    } else if (latest > current) {
+                        AlertDialog.Builder(activity).setTitle("Update available")
+                            .setMessage("A newer version of Trickster is available.\n\nInstalled build: $current\nLatest build: $latest")
+                            .setPositiveButton("Update now") { _, _ ->
+                                try { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(DOWNLOAD_URL))) }
+                                catch (_: Exception) {
+                                    android.widget.Toast.makeText(activity, "Couldn't open the download page.", android.widget.Toast.LENGTH_LONG).show()
+                                }
+                            }
+                            .setNegativeButton("Later", null).show()
+                    } else {
+                        AlertDialog.Builder(activity).setTitle("You're up to date")
+                            .setMessage("You're using the latest available Android build (build $current).")
+                            .setPositiveButton("OK", null).show()
+                    }
+                }
+            } catch (_: Exception) {
+                activity.runOnUiThread {
+                    if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                    checking.dismiss()
+                    AlertDialog.Builder(activity).setTitle("Couldn't check for updates")
+                        .setMessage("Check your internet connection and try again.")
+                        .setPositiveButton("OK", null).show()
+                }
+            }
+        }
+    }
+
     private fun currentBuild(activity: Activity): Int = try {
         val pi = activity.packageManager.getPackageInfo(activity.packageName, 0)
         if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode.toInt()
