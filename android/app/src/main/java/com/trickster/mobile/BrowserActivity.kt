@@ -51,6 +51,7 @@ class BrowserActivity : AppCompatActivity() {
     private var lastPrompt = ""
     private var proxyUser = ""
     private var proxyPass = ""
+    private lateinit var browserLibrary: BrowserLibrary
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -87,6 +88,7 @@ class BrowserActivity : AppCompatActivity() {
         }
         runtime = GeckoRuntime.create(this, builder.build())
         store = PasswordStore(this, pid)
+        browserLibrary = BrowserLibrary(this, pid)
 
         val settings = GeckoSessionSettings.Builder().apply {
             // No user-agent override: this engine is Firefox, and claiming to be Chrome on a Mac makes
@@ -97,7 +99,10 @@ class BrowserActivity : AppCompatActivity() {
 
         session.navigationDelegate = object : GeckoSession.NavigationDelegate {
             override fun onLocationChange(s: GeckoSession, url: String?, perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>, hasUserGesture: Boolean) {
-                if (url != null) address.setText(url)
+                if (url != null) {
+                    address.setText(url)
+                    if (url.startsWith("http://") || url.startsWith("https://")) browserLibrary.addHistory(url)
+                }
             }
             override fun onCanGoBack(s: GeckoSession, canGoBack: Boolean) { canBack = canGoBack }
         }
@@ -130,6 +135,8 @@ class BrowserActivity : AppCompatActivity() {
         val title = Ui.text(this, pid, 15f, Ui.TEXT, true).apply { setPadding(24, 30, 24, 0) }
         val titleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         titleRow.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+        titleRow.addView(Ui.button(this, "Bookmark", false) { bookmarkCurrentPage() }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 24; rightMargin = 8 })
+        titleRow.addView(Ui.button(this, "Library", false) { libraryDialog() }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 24; rightMargin = 8 })
         titleRow.addView(Ui.button(this, "Passwords", false) { passwordsDialog() }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 24; rightMargin = 8 })
         statusLine = Ui.text(this, "Loading your saved logins from the cloud...", 12f, Ui.MUTED).apply { setPadding(24, 0, 24, 4) }
         helperLine = Ui.text(this, "Password helper: waiting for a page...", 12f, Ui.MUTED).apply { setPadding(24, 0, 24, 4) }
