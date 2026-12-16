@@ -35,6 +35,11 @@
         <activity android:name=".BrowserActivity" android:exported="false" android:process=":browser"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ChromiumLockActivity" android:exported="false" android:process=":chromium"
+            android:excludeFromRecents="true" />
+        <activity android:name=".ChromiumActivity" android:exported="false" android:process=":chromium"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize" />
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.updates"
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths" />

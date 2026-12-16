@@ -94,13 +94,13 @@ class MainActivity : AppCompatActivity() {
      * The last profile needs a few seconds to save its logins and stop. Opening another one before
      * that would put both in the same engine, so wait until the old one has gone.
      */
-    private fun openProfile(id: String, url: String?, triesLeft: Int = 40) {
+    private fun openProfile(id: String, url: String?, chromium: Boolean = false, triesLeft: Int = 40) {
         if (triesLeft == 40) { if (opening) return; opening = true }
         val am = getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
-        val busy = am.runningAppProcesses?.any { it.processName == "$packageName:browser" } == true
+        val busy = am.runningAppProcesses?.any { it.processName == "$packageName:browser" || it.processName == "$packageName:chromium" } == true
         if (busy && triesLeft > 0) {
             status.text = "Saving and closing the last profile..."
-            status.postDelayed({ openProfile(id, url, triesLeft - 1) }, 250)
+            status.postDelayed({ openProfile(id, url, chromium, triesLeft - 1) }, 250)
             return
         }
         opening = false
@@ -109,7 +109,7 @@ class MainActivity : AppCompatActivity() {
         // If you left the app while waiting, don't open a profile behind your back.
         if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) || !AppLock.isOpen(this)) return
         AppLock.stayingInside()
-        browser.launch(Intent(this, BrowserActivity::class.java).putExtra("profile", id)
+        browser.launch(Intent(this, if (chromium) ChromiumActivity::class.java else BrowserActivity::class.java).putExtra("profile", id)
             .putExtra("url", url).putExtra(AppLock.EXTRA_UNLOCKED, true))
     }
 
@@ -481,11 +481,13 @@ class MainActivity : AppCompatActivity() {
     private fun chooseAction(p: Cloud.Profile) {
         AlertDialog.Builder(this).setTitle(p.id)
             .setItems(arrayOf("Open on this phone", "Open on a computer", "Close on a computer", "Fingerprint details",
-                "Client details", "Rename", "Group", "Proxy", "Run on my PC (a job)")) { _, which ->
+                "Client details", "Rename", "Group", "Proxy", "Run on my PC (a job)",
+                "Open on this phone in Chromium (trial)")) { _, which ->
                 when (which) {
                     0 -> {
                         openProfile(p.id, null)
                     }
+                    9 -> openProfile(p.id, null, chromium = true)
                     3 -> fingerprintDialog(p)
                     1 -> withComputer(p) { pc -> send(pc, "open", p.id) }
                     2 -> withComputer(p) { pc -> send(pc, "close", p.id) }

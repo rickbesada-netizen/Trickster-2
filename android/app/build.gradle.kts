@@ -54,6 +54,7 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.webkit:webkit:1.11.0")   // proxy control for the Chromium trial
     implementation("org.mozilla.geckoview:geckoview-omni:[129.0,133.0)")   // Firefox's real browser engine
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }
