@@ -119,6 +119,8 @@ jobs:
             $dir = "$env:LOCALAPPDATA\Programs\Trickster"
             (Start-Process -FilePath "dl\TricksterSetup.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru).WaitForExit()
             if (Test-Path "$dir\Trickster.exe") { Say "PASS installed to $dir" } else { Say "FAIL Trickster.exe not installed"; $failed = $true }
+            # Silent installs intentionally skip Inno Setup's [Run] entry, so start the app explicitly for this smoke test.
+            if (Test-Path "$dir\Trickster.exe") { Start-Process -FilePath "$dir\Trickster.exe" | Out-Null }
             $key = Get-ChildItem "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall" | Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -like "Trickster*" }
             if ($key) { Say "PASS listed in Settings > Apps" } else { Say "FAIL not listed in Settings > Apps"; $failed = $true }
             $sw = [Diagnostics.Stopwatch]::StartNew()
