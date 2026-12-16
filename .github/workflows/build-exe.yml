@@ -33,6 +33,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Test shared device fingerprint catalogue
+        run: python -m unittest discover -s tests -p "test_device_catalogue.py" -v
+
       - name: Stamp build number
         shell: bash
         run: echo "${{ github.run_number }}" > version.txt
