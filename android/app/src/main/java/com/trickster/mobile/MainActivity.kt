@@ -444,14 +444,14 @@ class MainActivity : AppCompatActivity() {
                     3 -> fingerprintDialog(p)
                     1 -> withComputer(p) { pc -> send(pc, "open", p.id) }
                     2 -> withComputer(p) { pc -> send(pc, "close", p.id) }
-                    3 -> clientDialog(p)
-                    4 -> ask("Rename ${p.id}", "New name", p.id) { v ->
+                    4 -> clientDialog(p)
+                    5 -> ask("Rename ${p.id}", "New name", p.id) { v ->
                         if (v.isNotBlank() && v != p.id) withComputer(p) { pc ->
                             send(pc, "manage", args = org.json.JSONObject().put("action", "rename").put("profile_id", p.id).put("new_name", v.trim())) } }
-                    5 -> ask("Group for ${p.id}", "Group name (empty = no group)", p.group) { v ->
+                    6 -> ask("Group for ${p.id}", "Group name (empty = no group)", p.group) { v ->
                         withComputer(p) { pc ->
                             send(pc, "manage", args = org.json.JSONObject().put("action", "group").put("profile_id", p.id).put("group", v.trim())) } }
-                    6 -> proxyDialog(p)
+                    7 -> proxyDialog(p)
                     else -> queueDialog(p)
                 }
             }.show()
