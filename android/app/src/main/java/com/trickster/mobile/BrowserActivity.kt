@@ -333,8 +333,18 @@ class BrowserActivity : AppCompatActivity() {
             android.widget.Toast.makeText(this, "Open a website before bookmarking.", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
-        browserLibrary.addBookmark(url, url)
-        android.widget.Toast.makeText(this, "Bookmark saved in this profile.", android.widget.Toast.LENGTH_SHORT).show()
+        val name = EditText(this).apply {
+            setSingleLine(true)
+            setText(url)
+            setSelection(text.length)
+            hint = "Bookmark name"
+        }
+        AlertDialog.Builder(this).setTitle("Save bookmark").setMessage(url).setView(name)
+            .setPositiveButton("Save") { _, _ ->
+                browserLibrary.addBookmark(url, name.text.toString().trim())
+                android.widget.Toast.makeText(this, "Bookmark saved in this profile.", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null).show()
     }
 
     private fun libraryDialog() {
@@ -401,10 +411,36 @@ class BrowserActivity : AppCompatActivity() {
             return
         }
         val items = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
-        AlertDialog.Builder(this).setTitle("Remove a bookmark")
+        AlertDialog.Builder(this).setTitle("Choose a bookmark")
             .setItems(items.map { it.optString("title", it.optString("url")) }.toTypedArray()) { _, index ->
-                browserLibrary.removeBookmark(items[index].optString("url"))
-                android.widget.Toast.makeText(this, "Bookmark removed.", android.widget.Toast.LENGTH_SHORT).show()
+                val item = items[index]
+                val url = item.optString("url")
+                AlertDialog.Builder(this).setTitle(item.optString("title", url))
+                    .setItems(arrayOf("Open", "Rename", "Remove")) { _, action ->
+                        when (action) {
+                            0 -> session.loadUri(url)
+                            1 -> {
+                                val name = EditText(this).apply {
+                                    setSingleLine(true)
+                                    setText(item.optString("title", url))
+                                    setSelection(text.length)
+                                    hint = "Bookmark name"
+                                }
+                                AlertDialog.Builder(this).setTitle("Rename bookmark").setView(name)
+                                    .setPositiveButton("Save") { _, _ ->
+                                        browserLibrary.updateBookmarkTitle(url, name.text.toString().trim())
+                                        android.widget.Toast.makeText(this, "Bookmark renamed.", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                    .setNegativeButton("Cancel", null).show()
+                            }
+                            2 -> AlertDialog.Builder(this).setMessage("Remove this bookmark? This will not affect browsing history or saved website logins.")
+                                .setPositiveButton("Remove") { _, _ ->
+                                    browserLibrary.removeBookmark(url)
+                                    android.widget.Toast.makeText(this, "Bookmark removed.", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                                .setNegativeButton("Cancel", null).show()
+                        }
+                    }.setNegativeButton("Close", null).show()
             }.setNegativeButton("Close", null).show()
     }
 
