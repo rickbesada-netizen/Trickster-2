@@ -18,6 +18,7 @@ import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.Autocomplete
 import androidx.appcompat.app.AlertDialog
+import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.StorageController
 import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebResponse
@@ -48,6 +49,14 @@ class BrowserActivity : AppCompatActivity() {
     private lateinit var findText: EditText
     private lateinit var progressBar: ProgressBar
     private lateinit var downloads: Downloads
+    private val sitePermissions = SitePermissions(this)
+    private lateinit var profile: Cloud.Profile
+    private var blocked = 0
+    private var backupPassword = ""
+    private val saveFile = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")) { it?.let(::writeBackup) }
+    private val openFile = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { it?.let(::readBackup) }
     private lateinit var address: EditText
     private var runtime: GeckoRuntime? = null
     private lateinit var statusLine: android.widget.TextView
@@ -77,6 +86,7 @@ class BrowserActivity : AppCompatActivity() {
         val pid = intent.getStringExtra("profile") ?: run { finish(); return }
         val prof = Cloud.cachedProfiles().firstOrNull { it.id == pid } ?: run { finish(); return }
 
+        profile = prof
         val dir = File(filesDir, "gecko/" + pid.replace(Regex("[^A-Za-z0-9_]"), "_")).apply { mkdirs() }
         marker = File(dir, ".pc_logins_imported")
         val lang = prof.config.optString("locale", "")
@@ -97,12 +107,15 @@ class BrowserActivity : AppCompatActivity() {
                 "  network.proxy.type: 1\n" +
                 "  network.proxy.http: \"$host\"\n  network.proxy.http_port: $port\n" +
                 "  network.proxy.ssl: \"$host\"\n  network.proxy.ssl_port: $port\n" +
-                "  network.proxy.share_proxy_settings: true\n")
+                "  network.proxy.share_proxy_settings: true\n" +
+                // video calls must not go around the proxy
+                "  media.peerconnection.ice.proxy_only_if_behind_proxy: true\n")
             builder.configFilePath(cfg.absolutePath)
         }
         runtime = GeckoRuntime.create(this, builder.build())
         store = PasswordStore(this, pid)
         browserLibrary = BrowserLibrary(this, pid)
+        applyHttpsOnly()
 
         downloads = Downloads(this)
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
@@ -190,10 +203,11 @@ class BrowserActivity : AppCompatActivity() {
     }
 
     /** One open page. All tabs share this profile's logins and proxy. */
-    private inner class Tab(var waitingUrl: String?, val openedByPage: Boolean = false) {
+    private inner class Tab(var waitingUrl: String?, val openedByPage: Boolean = false, val isPrivate: Boolean = false) {
         // No user-agent override: this engine is Firefox, and claiming to be Chrome on a Mac makes
         // Google's sign-in refuse it ("browser may not be secure"). It identifies as what it is.
-        val session = GeckoSession(GeckoSessionSettings.Builder().usePrivateMode(false).build())
+        val session = GeckoSession(GeckoSessionSettings.Builder().usePrivateMode(isPrivate)
+            .useTrackingProtection(isPrivate || browserLibrary.blockTrackers).build())
         var url = waitingUrl ?: ""
         var title = ""
         var canBack = false
@@ -201,7 +215,7 @@ class BrowserActivity : AppCompatActivity() {
         var pagePort: WebExtension.Port? = null
         var pageOrigin = ""
         val current get() = this === this@BrowserActivity.tab
-        val label get() = title.ifBlank { url.substringAfter("://").ifBlank { "New tab" } }
+        val label get() = (if (isPrivate) "Private: " else "") + title.ifBlank { url.substringAfter("://").ifBlank { "New tab" } }
 
         init {
             session.navigationDelegate = object : GeckoSession.NavigationDelegate {
@@ -209,15 +223,19 @@ class BrowserActivity : AppCompatActivity() {
                     if (url == null || (url == "about:blank" && waitingUrl != null)) return
                     this@Tab.url = url; title = ""
                     if (current) address.setText(url)
-                    if (url.startsWith("http://") || url.startsWith("https://")) browserLibrary.addHistory(url)
+                    if (!isPrivate && isWeb(url)) browserLibrary.addHistory(url)
                 }
                 override fun onCanGoBack(s: GeckoSession, canGoBack: Boolean) { canBack = canGoBack }
                 override fun onNewSession(s: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
                     if (tabs.size >= MAX_TABS) { s.loadUri(uri); return null }
-                    val t = Tab(null, openedByPage = true).also { it.url = uri; tabs.add(it); linkLoginHelper(it) }
+                    val t = Tab(null, openedByPage = true, isPrivate = isPrivate).also { it.url = uri; tabs.add(it); linkLoginHelper(it) }
                     Handler(Looper.getMainLooper()).post { if (t in tabs) select(t) }
                     return GeckoResult.fromValue(t.session)   // the engine opens this one itself
                 }
+            }
+            session.permissionDelegate = sitePermissions
+            session.contentBlockingDelegate = object : ContentBlocking.Delegate {
+                override fun onContentBlocked(s: GeckoSession, event: ContentBlocking.BlockEvent) { if (event.isBlocking) blocked++ }
             }
             session.progressDelegate = object : GeckoSession.ProgressDelegate {
                 override fun onProgressChange(s: GeckoSession, p: Int) { progress = p; if (current) showProgress() }
@@ -289,9 +307,9 @@ class BrowserActivity : AppCompatActivity() {
         showProgress(); updateTabsButton()
     }
 
-    private fun newTab(url: String) {
+    private fun newTab(url: String, isPrivate: Boolean = false) {
         if (tabs.size >= MAX_TABS) { toast("Close a tab first. The limit is $MAX_TABS."); return }
-        select(Tab(url).also { tabs.add(it); linkLoginHelper(it) })
+        select(Tab(url, isPrivate = isPrivate).also { tabs.add(it); linkLoginHelper(it) })
     }
 
     private fun closeTab(t: Tab) {
@@ -316,7 +334,8 @@ class BrowserActivity : AppCompatActivity() {
     private fun menuDialog() {
         AlertDialog.Builder(this).setTitle("Menu")
             .setItems(arrayOf("Bookmark this page", "Bookmarks and history", "Saved tab sets", "Find in page",
-                "Downloads", "Clear this profile's site data")) { _, i ->
+                "Downloads", "Clear this profile's site data", "New private tab", "Privacy and permissions",
+                "Back up this profile's browser data", "Restore a backup")) { _, i ->
                 when (i) {
                     0 -> bookmarkCurrentPage()
                     1 -> libraryDialog()
@@ -325,6 +344,11 @@ class BrowserActivity : AppCompatActivity() {
                     4 -> try { startActivity(android.content.Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)) }
                          catch (e: android.content.ActivityNotFoundException) { toast("Look in your Files app, under Downloads.") }
                     5 -> clearSiteData()
+                    6 -> { newTab(startUrl, isPrivate = true); toast("Private: no history, and its logins go when all private tabs are closed.") }
+                    7 -> privacyDialog()
+                    8 -> askPassword("Back up bookmarks and tab sets", "Choose a password. Without it, the backup can't be opened. Website logins and saved passwords are not included.", true) {
+                        backupPassword = it; saveFile.launch("Trickster ${profile.id.replace(Regex("[^A-Za-z0-9_-]"), "_")}.trkbackup") }
+                    9 -> openFile.launch(arrayOf("*/*"))
                 }
             }.setNegativeButton("Close", null).show()
     }
@@ -341,7 +365,7 @@ class BrowserActivity : AppCompatActivity() {
     private fun isWeb(url: String) = url.startsWith("http://") || url.startsWith("https://")
 
     private fun saveTabSet() {
-        val keep = tabs.filter { isWeb(it.url) }
+        val keep = tabs.filter { isWeb(it.url) && !it.isPrivate }
         if (keep.isEmpty()) { toast("Open a website first."); return }
         val list = JSONArray()
         keep.forEach { list.put(JSONObject().put("url", it.url).put("title", it.title)) }
@@ -409,6 +433,124 @@ class BrowserActivity : AppCompatActivity() {
             }.setNegativeButton("Cancel", null).show()
     }
 
+    private fun applyHttpsOnly() {
+        runtime!!.settings.setAllowInsecureConnections(
+            if (browserLibrary.httpsOnly) GeckoRuntimeSettings.HTTPS_ONLY else GeckoRuntimeSettings.ALLOW_ALL)
+    }
+
+    private fun privacyDialog() {
+        val lib = browserLibrary
+        val host = hostOf(tab.url)
+        AlertDialog.Builder(this).setTitle("Privacy · ${lib.blockedTotal + blocked} trackers blocked")
+            .setItems(arrayOf(
+                "Block ad and tracking scripts: " + (if (lib.blockTrackers) "on" else "off"),
+                "Secure (https) websites only: " + (if (lib.httpsOnly) "on" else "off"),
+                "Websites allowed or blocked from my location",
+                "Clear data for $host only",
+                "Check this profile's connection",
+                "What websites can see")) { _, i ->
+                when (i) {
+                    0 -> { lib.blockTrackers = !lib.blockTrackers
+                        tabs.forEach { it.session.settings.setUseTrackingProtection(it.isPrivate || lib.blockTrackers) }
+                        session.reload(); toast(if (lib.blockTrackers) "Tracker blocking is on." else "Tracker blocking is off.") }
+                    1 -> { lib.httpsOnly = !lib.httpsOnly; applyHttpsOnly(); toast(if (lib.httpsOnly) "Only secure websites will open." else "All websites can open.") }
+                    2 -> locationPermissions()
+                    3 -> if (isWeb(tab.url)) runtime!!.storageController.clearDataFromHost(host, StorageController.ClearFlags.SITE_DATA).accept(
+                            { session.reload(); toast("Cleared data for $host.") }, { toast("Couldn't clear it.") })
+                         else toast("Open a website first.")
+                    4 -> checkConnection()
+                    5 -> browserInfo()
+                }
+            }.setNegativeButton("Close", null).show()
+    }
+
+    private fun locationPermissions() {
+        val c = runtime!!.storageController
+        c.allPermissions.accept { all ->
+            val rows = (all ?: emptyList()).filter { it.permission == GeckoSession.PermissionDelegate.PERMISSION_GEOLOCATION }
+            AlertDialog.Builder(this).setTitle(if (rows.isEmpty()) "No website has asked yet" else "Tap one to make it ask again")
+                .setItems(rows.map { hostOf(it.uri) + (if (it.value == GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW) ": allowed" else ": blocked") }.toTypedArray()) { _, i ->
+                    c.setPermission(rows[i], GeckoSession.PermissionDelegate.ContentPermission.VALUE_PROMPT); toast("It will ask next time.")
+                }.setNegativeButton("Close", null).show()
+        }
+    }
+
+    /** Asks an outside service which address it sees, using the same proxy as the browser. */
+    private fun checkConnection() {
+        toast("Checking...")
+        thread {
+            val text = try {
+                val b = okhttp3.OkHttpClient.Builder().callTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                if (profile.hasProxy) {
+                    val server = profile.proxy.optString("server", "").removePrefix("http://").removePrefix("https://")
+                    b.proxy(java.net.Proxy(java.net.Proxy.Type.HTTP, java.net.InetSocketAddress.createUnresolved(
+                        server.substringBeforeLast(":"), server.substringAfterLast(":").toIntOrNull() ?: 8080)))
+                    b.proxyAuthenticator { _, r ->
+                        if (proxyUser.isEmpty() || r.request.header("Proxy-Authorization") != null) null
+                        else r.request.newBuilder().header("Proxy-Authorization", okhttp3.Credentials.basic(proxyUser, proxyPass)).build()
+                    }
+                }
+                val began = System.currentTimeMillis()
+                b.build().newCall(okhttp3.Request.Builder().url("https://api.ipify.org").build()).execute().use { r ->
+                    if (!r.isSuccessful) error("the check service answered ${r.code}")
+                    val ip = r.body?.string()?.trim().orEmpty()
+                    (if (profile.hasProxy) "The proxy works." else "No proxy is set, so this is your phone's own address.") +
+                        "\n\nWebsites see: $ip\nTook ${System.currentTimeMillis() - began} ms"
+                }
+            } catch (e: Exception) {
+                (if (profile.hasProxy) "The proxy didn't work, so websites won't load in this profile." else "No connection.") + "\n\n${e.message ?: ""}"
+            }
+            runOnUiThread { if (!isFinishing) AlertDialog.Builder(this).setTitle("Connection").setMessage(text).setPositiveButton("Done", null).show() }
+        }
+    }
+
+    /** Read-only: shows the phone's real values. */
+    private fun browserInfo() {
+        session.userAgent.accept { ua ->
+            val d = resources.displayMetrics
+            AlertDialog.Builder(this).setTitle("What websites can see").setMessage(
+                "Browser: $ua\n\nScreen: ${d.widthPixels} × ${d.heightPixels}, density ${d.density}\n" +
+                "Language: ${profile.config.optString("locale", "").ifBlank { java.util.Locale.getDefault().toLanguageTag() }}\n" +
+                "Time zone: ${java.util.TimeZone.getDefault().id}\n\nThese are this phone's real details. Nothing here can be edited."
+            ).setPositiveButton("Done", null).show()
+        }
+    }
+
+    private fun askPassword(title: String, note: String, isNew: Boolean, then: (String) -> Unit) {
+        val p = EditText(this).apply { hint = "Password"; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD }
+        AlertDialog.Builder(this).setTitle(title).setMessage(note).setView(p)
+            .setPositiveButton("Continue") { _, _ ->
+                val t = p.text.toString()
+                if (isNew && t.length < Backup.MIN_PASSWORD) toast("Use at least ${Backup.MIN_PASSWORD} characters.") else then(t)
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun writeBackup(uri: android.net.Uri) {
+        val password = backupPassword; backupPassword = ""
+        // Android can restart this screen while the file picker is open, which loses the password.
+        if (password.isEmpty()) { toast("The backup was interrupted. Please try again."); return }
+        thread {
+            val msg = try {
+                val data = Backup.lock(browserLibrary.exportText(), password)
+                (contentResolver.openOutputStream(uri, "wt") ?: error("can't write there")).use { it.write(data) }
+                "Backup saved."
+            } catch (e: Exception) { "Couldn't save the backup: ${e.message}" }
+            runOnUiThread { toast(msg) }
+        }
+    }
+
+    private fun readBackup(uri: android.net.Uri) {
+        askPassword("Restore a backup", "Enter the password used for this backup. Your current bookmarks and tab sets are kept.", false) { password ->
+            thread {
+                val msg = try {
+                    val data = (contentResolver.openInputStream(uri) ?: error("can't open that file")).use { it.readBytes() }
+                    browserLibrary.importText(Backup.unlock(data, password)); "Backup restored."
+                } catch (e: Exception) { e.message ?: "Couldn't restore that file." }
+                runOnUiThread { applyHttpsOnly(); toast(msg) }
+            }
+        }
+    }
+
     private fun askToClose() {
         if (downloads.active == 0) { finish(); return }
         AlertDialog.Builder(this).setMessage("A download is still running. Closing this profile will stop it.")
@@ -416,7 +558,10 @@ class BrowserActivity : AppCompatActivity() {
     }
 
     override fun onStart() { super.onStart(); AppLock.onStart(this, BrowserLockActivity::class.java) }
-    override fun onStop() { AppLock.onStop(); super.onStop() }
+    override fun onStop() {
+        if (blocked > 0) { browserLibrary.blockedTotal += blocked; blocked = 0 }
+        AppLock.onStop(); super.onStop()
+    }
 
     private fun trySend() {
         val c = cookies ?: return
@@ -451,7 +596,7 @@ class BrowserActivity : AppCompatActivity() {
         when (m.optString("type")) {
             "hello" -> { pageOrigin = origin; fillBar.visibility = View.GONE; helperLine.text = "Password helper: on ${hostOf(origin)}" }
             "focus" -> { pageOrigin = origin; helperLine.text = "Password helper: login box tapped on ${hostOf(origin)} (${store.forDomain(hostOf(origin)).size} saved)"; showFillBar() }
-            "capture" -> {
+            "capture" -> if (!tab.isPrivate) {
                 helperLine.text = "Password helper: saw a password typed on ${hostOf(origin)} (${m.optString("pass").length} characters, email ${if (m.optString("user").isBlank()) "not found" else "found"})"
                 offerSave(origin, m.optString("user"), m.optString("pass"))
             }
