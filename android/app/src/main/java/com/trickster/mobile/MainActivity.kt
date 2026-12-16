@@ -61,6 +61,9 @@ class MainActivity : AppCompatActivity() {
         root.addView(status, Ui.lp(this, 10))
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(Ui.button(this, "Check for updates", false) {
+            VersionGate.checkForUpdates(this)
+        }, Ui.lp(this, 8))
         root.addView(Ui.button(this, "Sign out", false) {
             Cloud.signOut(); startActivity(Intent(this, LoginActivity::class.java)); finish()
         }, Ui.lp(this, 8).apply { bottomMargin = Ui.dp(this@MainActivity, 16) })

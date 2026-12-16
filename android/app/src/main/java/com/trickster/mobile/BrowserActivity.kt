@@ -51,6 +51,7 @@ class BrowserActivity : AppCompatActivity() {
     private var lastPrompt = ""
     private var proxyUser = ""
     private var proxyPass = ""
+    private lateinit var browserLibrary: BrowserLibrary
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -87,6 +88,7 @@ class BrowserActivity : AppCompatActivity() {
         }
         runtime = GeckoRuntime.create(this, builder.build())
         store = PasswordStore(this, pid)
+        browserLibrary = BrowserLibrary(this, pid)
 
         val settings = GeckoSessionSettings.Builder().apply {
             // No user-agent override: this engine is Firefox, and claiming to be Chrome on a Mac makes
@@ -97,7 +99,10 @@ class BrowserActivity : AppCompatActivity() {
 
         session.navigationDelegate = object : GeckoSession.NavigationDelegate {
             override fun onLocationChange(s: GeckoSession, url: String?, perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>, hasUserGesture: Boolean) {
-                if (url != null) address.setText(url)
+                if (url != null) {
+                    address.setText(url)
+                    if (url.startsWith("http://") || url.startsWith("https://")) browserLibrary.addHistory(url)
+                }
             }
             override fun onCanGoBack(s: GeckoSession, canGoBack: Boolean) { canBack = canGoBack }
         }
@@ -130,6 +135,8 @@ class BrowserActivity : AppCompatActivity() {
         val title = Ui.text(this, pid, 15f, Ui.TEXT, true).apply { setPadding(24, 30, 24, 0) }
         val titleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         titleRow.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+        titleRow.addView(Ui.button(this, "Bookmark", false) { bookmarkCurrentPage() }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 24; rightMargin = 8 })
+        titleRow.addView(Ui.button(this, "Library", false) { libraryDialog() }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 24; rightMargin = 8 })
         titleRow.addView(Ui.button(this, "Passwords", false) { passwordsDialog() }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 24; rightMargin = 8 })
         statusLine = Ui.text(this, "Loading your saved logins from the cloud...", 12f, Ui.MUTED).apply { setPadding(24, 0, 24, 4) }
         helperLine = Ui.text(this, "Password helper: waiting for a page...", 12f, Ui.MUTED).apply { setPadding(24, 0, 24, 4) }
@@ -317,6 +324,124 @@ class BrowserActivity : AppCompatActivity() {
         AlertDialog.Builder(this).setTitle("Delete which one?")
             .setItems(saved.map { it.username }.toTypedArray()) { _, i -> store.delete(saved[i].origin, saved[i].username) }
             .setNegativeButton("Cancel", null).show()
+    }
+
+
+    private fun bookmarkCurrentPage() {
+        val url = address.text.toString().trim()
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            android.widget.Toast.makeText(this, "Open a website before bookmarking.", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val name = EditText(this).apply {
+            setSingleLine(true)
+            setText(url)
+            setSelection(text.length)
+            hint = "Bookmark name"
+        }
+        AlertDialog.Builder(this).setTitle("Save bookmark").setMessage(url).setView(name)
+            .setPositiveButton("Save") { _, _ ->
+                browserLibrary.addBookmark(url, name.text.toString().trim())
+                android.widget.Toast.makeText(this, "Bookmark saved in this profile.", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun libraryDialog() {
+        val bookmarks = browserLibrary.bookmarks()
+        val history = browserLibrary.history()
+        val labels = ArrayList<String>()
+        val urls = ArrayList<String>()
+        for (i in 0 until bookmarks.length()) {
+            val item = bookmarks.optJSONObject(i) ?: continue
+            labels.add("★ " + item.optString("title", item.optString("url")))
+            urls.add(item.optString("url"))
+        }
+        for (i in 0 until history.length()) {
+            val item = history.optJSONObject(i) ?: continue
+            labels.add("↗ " + item.optString("url"))
+            urls.add(item.optString("url"))
+        }
+        AlertDialog.Builder(this).setTitle("This profile's library")
+            .setItems(arrayOf("Open saved item", "Manage bookmarks", "Clear browsing history", "Share bookmarks")) { _, which ->
+                when (which) {
+                    0 -> if (labels.isEmpty()) {
+                        android.widget.Toast.makeText(this, "No bookmarks or history yet.", android.widget.Toast.LENGTH_SHORT).show()
+                    } else AlertDialog.Builder(this).setTitle("Bookmarks and recent history")
+                        .setItems(labels.toTypedArray()) { _, index -> urls.getOrNull(index)?.let { session.loadUri(it) } }
+                        .setNegativeButton("Close", null).show()
+                    1 -> manageBookmarks()
+                    2 -> AlertDialog.Builder(this).setMessage("Clear this profile's browsing history? Bookmarks and saved website logins will not be changed.")
+                        .setPositiveButton("Clear") { _, _ -> browserLibrary.clearHistory(); android.widget.Toast.makeText(this, "History cleared.", android.widget.Toast.LENGTH_SHORT).show() }
+                        .setNegativeButton("Cancel", null).show()
+                    3 -> shareBookmarks()
+                }
+            }.setNegativeButton("Close", null).show()
+    }
+
+    /** Shares only bookmark titles and URLs; it never exports cookies, passwords, or profile identity. */
+    private fun shareBookmarks() {
+        val rows = browserLibrary.bookmarks()
+        if (rows.length() == 0) {
+            android.widget.Toast.makeText(this, "No bookmarks to share.", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val text = buildString {
+            append("Trickster bookmarks\n\n")
+            for (i in 0 until rows.length()) {
+                val item = rows.optJSONObject(i) ?: continue
+                append(item.optString("title", item.optString("url")))
+                append('\n')
+                append(item.optString("url"))
+                append("\n\n")
+            }
+        }.trim()
+        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(android.content.Intent.EXTRA_SUBJECT, "Trickster bookmarks")
+            putExtra(android.content.Intent.EXTRA_TEXT, text)
+        }
+        startActivity(android.content.Intent.createChooser(intent, "Share bookmarks"))
+    }
+
+    private fun manageBookmarks() {
+        val rows = browserLibrary.bookmarks()
+        if (rows.length() == 0) {
+            android.widget.Toast.makeText(this, "No bookmarks saved in this profile.", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val items = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
+        AlertDialog.Builder(this).setTitle("Choose a bookmark")
+            .setItems(items.map { it.optString("title", it.optString("url")) }.toTypedArray()) { _, index ->
+                val item = items[index]
+                val url = item.optString("url")
+                AlertDialog.Builder(this).setTitle(item.optString("title", url))
+                    .setItems(arrayOf("Open", "Rename", "Remove")) { _, action ->
+                        when (action) {
+                            0 -> session.loadUri(url)
+                            1 -> {
+                                val name = EditText(this).apply {
+                                    setSingleLine(true)
+                                    setText(item.optString("title", url))
+                                    setSelection(text.length)
+                                    hint = "Bookmark name"
+                                }
+                                AlertDialog.Builder(this).setTitle("Rename bookmark").setView(name)
+                                    .setPositiveButton("Save") { _, _ ->
+                                        browserLibrary.updateBookmarkTitle(url, name.text.toString().trim())
+                                        android.widget.Toast.makeText(this, "Bookmark renamed.", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                    .setNegativeButton("Cancel", null).show()
+                            }
+                            2 -> AlertDialog.Builder(this).setMessage("Remove this bookmark? This will not affect browsing history or saved website logins.")
+                                .setPositiveButton("Remove") { _, _ ->
+                                    browserLibrary.removeBookmark(url)
+                                    android.widget.Toast.makeText(this, "Bookmark removed.", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                                .setNegativeButton("Cancel", null).show()
+                        }
+                    }.setNegativeButton("Close", null).show()
+            }.setNegativeButton("Close", null).show()
     }
 
     private fun reloadFromPc(pid: String) {
