@@ -18,6 +18,13 @@ class MainActivity : AppCompatActivity() {
     private var tab = "profiles"
     private var all: List<Cloud.Profile> = emptyList()
     private var attentionOnly = false
+    private var opening = false
+    // The browser closes with a result when a website belongs to another profile.
+    private val browser = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
+        val id = r.data?.getStringExtra("profile")
+        if (r.resultCode == RESULT_OK && id != null && AppLock.isOpen(this)) openProfile(id, r.data?.getStringExtra("url"))
+    }
     private lateinit var search: EditText
     private lateinit var attentionBtn: Button
 
@@ -81,6 +88,29 @@ class MainActivity : AppCompatActivity() {
 
         showProfiles(Cloud.cachedProfiles(), "Showing the last synced list...")
         reload()
+    }
+
+    /**
+     * The last profile needs a few seconds to save its logins and stop. Opening another one before
+     * that would put both in the same engine, so wait until the old one has gone.
+     */
+    private fun openProfile(id: String, url: String?, triesLeft: Int = 40) {
+        if (triesLeft == 40) { if (opening) return; opening = true }
+        val am = getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
+        val busy = am.runningAppProcesses?.any { it.processName == "$packageName:browser" } == true
+        if (busy && triesLeft > 0) {
+            status.text = "Saving and closing the last profile..."
+            status.postDelayed({ openProfile(id, url, triesLeft - 1) }, 250)
+            return
+        }
+        opening = false
+        if (isFinishing || isDestroyed) return
+        status.text = ""
+        // If you left the app while waiting, don't open a profile behind your back.
+        if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) || !AppLock.isOpen(this)) return
+        AppLock.stayingInside()
+        browser.launch(Intent(this, BrowserActivity::class.java).putExtra("profile", id)
+            .putExtra("url", url).putExtra(AppLock.EXTRA_UNLOCKED, true))
     }
 
     override fun onStart() { super.onStart(); AppLock.onStart(this, LockActivity::class.java) }
@@ -454,9 +484,7 @@ class MainActivity : AppCompatActivity() {
                 "Client details", "Rename", "Group", "Proxy", "Run on my PC (a job)")) { _, which ->
                 when (which) {
                     0 -> {
-                        AppLock.stayingInside()
-                        startActivity(Intent(this, BrowserActivity::class.java).putExtra("profile", p.id)
-                            .putExtra(AppLock.EXTRA_UNLOCKED, true))
+                        openProfile(p.id, null)
                     }
                     3 -> fingerprintDialog(p)
                     1 -> withComputer(p) { pc -> send(pc, "open", p.id) }

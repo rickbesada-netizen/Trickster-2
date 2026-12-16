@@ -2,8 +2,6 @@ package com.trickster.mobile
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -25,6 +23,8 @@ object VersionGate {
     @Volatile
     var outdated = false
         private set
+    @Volatile
+    private var latestBuild = 0
 
     fun check(activity: Activity) {
         thread {
@@ -38,6 +38,7 @@ object VersionGate {
                 val txt = conn.inputStream.bufferedReader().use { it.readText() }
                 val latest = JSONObject(txt).optInt("build", 0)
                 if (latest > currentBuild(activity)) {
+                    latestBuild = latest
                     outdated = true
                     activity.runOnUiThread { if (!activity.isFinishing) blockScreen(activity) }
                 }
@@ -77,10 +78,7 @@ object VersionGate {
                         AlertDialog.Builder(activity).setTitle("Update available")
                             .setMessage("A newer version of Trickster is available.\n\nInstalled build: $current\nLatest build: $latest")
                             .setPositiveButton("Update now") { _, _ ->
-                                try { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(DOWNLOAD_URL))) }
-                                catch (_: Exception) {
-                                    android.widget.Toast.makeText(activity, "Couldn't open the download page.", android.widget.Toast.LENGTH_LONG).show()
-                                }
+                                AppUpdate.start(activity, DOWNLOAD_URL, latest, required = false)
                             }
                             .setNegativeButton("Later", null).show()
                     } else {
@@ -115,11 +113,7 @@ object VersionGate {
             .setTitle("Update required")
             .setMessage("A newer version of Trickster is required. Please update to continue.")
             .setPositiveButton("Update") { _, _ ->
-                try {
-                    activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(DOWNLOAD_URL)))
-                } catch (e: Exception) {
-                }
-                activity.finishAffinity()
+                AppUpdate.start(activity, DOWNLOAD_URL, latestBuild, required = true)
             }
             .show()
     }
