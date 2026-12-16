@@ -18,6 +18,7 @@ import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.Autocomplete
 import androidx.appcompat.app.AlertDialog
+import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.StorageController
 import org.mozilla.geckoview.WebExtension
@@ -52,6 +53,8 @@ class BrowserActivity : AppCompatActivity() {
     private val sitePermissions = SitePermissions(this)
     private lateinit var profile: Cloud.Profile
     private var blocked = 0
+    private lateinit var routes: SiteRoutes
+    private val stayHere = HashSet<String>()
     private var backupPassword = ""
     private val saveFile = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/octet-stream")) { it?.let(::writeBackup) }
@@ -118,6 +121,7 @@ class BrowserActivity : AppCompatActivity() {
         applyHttpsOnly()
 
         downloads = Downloads(this)
+        routes = SiteRoutes(this)
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
         tab = Tab(null).also { tabs.add(it) }
         tab.session.open(runtime!!)
@@ -154,7 +158,7 @@ class BrowserActivity : AppCompatActivity() {
         root.addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
 
-        startUrl = prof.startUrl.ifBlank { "https://www.google.com/" }
+        startUrl = intent.getStringExtra("url")?.takeIf { isWeb(it) } ?: prof.startUrl.ifBlank { "https://www.google.com/" }
 
         // 1) get the logins saved by the Windows app   2) start the little helper inside the browser
         // 3) hand them over   4) open the page (or open it anyway after 10 seconds)
@@ -226,6 +230,8 @@ class BrowserActivity : AppCompatActivity() {
                     if (!isPrivate && isWeb(url)) browserLibrary.addHistory(url)
                 }
                 override fun onCanGoBack(s: GeckoSession, canGoBack: Boolean) { canBack = canGoBack }
+                override fun onLoadRequest(s: GeckoSession, request: GeckoSession.NavigationDelegate.LoadRequest): GeckoResult<AllowOrDeny>? =
+                    if (isPrivate || !isWeb(request.uri)) null else checkRoute(request.uri)
                 override fun onNewSession(s: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
                     if (tabs.size >= MAX_TABS) { s.loadUri(uri); return null }
                     val t = Tab(null, openedByPage = true, isPrivate = isPrivate).also { it.url = uri; tabs.add(it); linkLoginHelper(it) }
@@ -335,7 +341,8 @@ class BrowserActivity : AppCompatActivity() {
         AlertDialog.Builder(this).setTitle("Menu")
             .setItems(arrayOf("Bookmark this page", "Bookmarks and history", "Saved tab sets", "Find in page",
                 "Downloads", "Clear this profile's site data", "New private tab", "Privacy and permissions",
-                "Back up this profile's browser data", "Restore a backup")) { _, i ->
+                "Back up this profile's browser data", "Restore a backup",
+                "Choose a profile for this website")) { _, i ->
                 when (i) {
                     0 -> bookmarkCurrentPage()
                     1 -> libraryDialog()
@@ -349,6 +356,7 @@ class BrowserActivity : AppCompatActivity() {
                     8 -> askPassword("Back up bookmarks and tab sets", "Choose a password. Without it, the backup can't be opened. Website logins and saved passwords are not included.", true) {
                         backupPassword = it; saveFile.launch("Trickster ${profile.id.replace(Regex("[^A-Za-z0-9_-]"), "_")}.trkbackup") }
                     9 -> openFile.launch(arrayOf("*/*"))
+                    10 -> routeDialog()
                 }
             }.setNegativeButton("Close", null).show()
     }
@@ -431,6 +439,45 @@ class BrowserActivity : AppCompatActivity() {
                     { browserLibrary.clearHistory(); session.reload(); toast("Site data cleared.") },
                     { toast("Couldn't clear the site data.") })
             }.setNegativeButton("Cancel", null).show()
+    }
+
+    /** Holds the page until you choose, so the website never loads in the wrong profile by accident. */
+    private fun checkRoute(uri: String): GeckoResult<AllowOrDeny>? {
+        val host = SiteRoutes.clean(hostOf(uri))
+        val owner = routes.profileFor(host) ?: return null
+        if (owner == profile.id || host in stayHere || isFinishing) return null
+        if (Cloud.cachedProfiles().none { it.id == owner }) return null
+        val answer = GeckoResult<AllowOrDeny>()
+        var choice = AllowOrDeny.DENY
+        AlertDialog.Builder(this).setTitle("Open in another profile?")
+            .setMessage("You chose to open $host in $owner. Switching closes this profile and the tabs open in it.")
+            .setPositiveButton("Switch") { _, _ ->
+                setResult(RESULT_OK, android.content.Intent().putExtra("profile", owner).putExtra("url", uri)); askToClose()
+            }
+            .setNegativeButton("Stay here") { _, _ -> stayHere.add(host); choice = AllowOrDeny.ALLOW }
+            .setOnDismissListener { answer.complete(choice) }.show()
+        return answer
+    }
+
+    private fun routeDialog() {
+        if (!isWeb(tab.url)) { toast("Open a website first."); return }
+        val host = SiteRoutes.clean(hostOf(tab.url))
+        val now = routes.profileFor(host)
+        AlertDialog.Builder(this).setTitle("$host opens in: ${now ?: "any profile"}")
+            .setItems(arrayOf("Always use this profile", "Always use another profile", "Use any profile")) { _, i ->
+                when (i) {
+                    0 -> { routes.set(host, profile.id); toast("Saved.") }
+                    1 -> {
+                        val n = EditText(this).apply { hint = "Profile NO."; inputType = android.text.InputType.TYPE_CLASS_NUMBER }
+                        AlertDialog.Builder(this).setTitle("Which profile?").setMessage("Enter its number from the profile list.").setView(n)
+                            .setPositiveButton("Save") { _, _ ->
+                                val p = Cloud.cachedProfiles().firstOrNull { it.number.toString() == n.text.toString().trim() }
+                                if (p == null) toast("There's no profile with that number.") else { routes.set(host, p.id); toast("$host will open in ${p.id}.") }
+                            }.setNegativeButton("Cancel", null).show()
+                    }
+                    2 -> { routes.all().keys.filter { host == it || host.endsWith("." + it) }.forEach { routes.set(it, null) }; toast("Saved.") }
+                }
+            }.setNegativeButton("Close", null).show()
     }
 
     private fun applyHttpsOnly() {
@@ -554,7 +601,9 @@ class BrowserActivity : AppCompatActivity() {
     private fun askToClose() {
         if (downloads.active == 0) { finish(); return }
         AlertDialog.Builder(this).setMessage("A download is still running. Closing this profile will stop it.")
-            .setPositiveButton("Close anyway") { _, _ -> finish() }.setNegativeButton("Keep open", null).show()
+            .setPositiveButton("Close anyway") { _, _ -> finish() }
+            .setNegativeButton("Keep open") { _, _ -> setResult(RESULT_CANCELED) }
+            .setOnCancelListener { setResult(RESULT_CANCELED) }.show()
     }
 
     override fun onStart() { super.onStart(); AppLock.onStart(this, BrowserLockActivity::class.java) }

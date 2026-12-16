@@ -42,6 +42,8 @@ object AppLock {
         unlocked = true
     }
 
+    fun isOpen(c: Context) = !enabled(c) || unlocked
+
     fun markUnlocked() { unlocked = true; leftAt = 0L }
 
     /** Call before opening another Trickster screen, so coming back doesn't count as being away. */
