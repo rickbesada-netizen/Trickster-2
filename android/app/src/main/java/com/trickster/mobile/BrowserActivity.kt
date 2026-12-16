@@ -127,8 +127,13 @@ class BrowserActivity : AppCompatActivity() {
             imeOptions = EditorInfo.IME_ACTION_GO; textSize = 14f
             setOnEditorActionListener { _, _, _ -> go(text.toString()); true }
         }
-        bar.addView(Ui.button(this, "<", false) { session.goBack() }, LinearLayout.LayoutParams(Ui.dp(this, 48), -2))
-        bar.addView(address, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = 8; rightMargin = 8 })
+        bar.addView(Ui.button(this, "Back", false) { if (canBack) session.goBack() },
+            LinearLayout.LayoutParams(Ui.dp(this, 48), -2))
+        bar.addView(Ui.button(this, "Forward", false) { session.goForward() },
+            LinearLayout.LayoutParams(Ui.dp(this, 64), -2).apply { leftMargin = 4 })
+        bar.addView(address, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = 6; rightMargin = 6 })
+        bar.addView(Ui.button(this, "Reload", false) { session.reload() },
+            LinearLayout.LayoutParams(Ui.dp(this, 58), -2))
         bar.addView(Ui.button(this, "Close", false) { finish() }, LinearLayout.LayoutParams(-2, -2))
         view = GeckoView(this)
         view.setSession(session)
