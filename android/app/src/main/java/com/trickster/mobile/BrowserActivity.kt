@@ -326,6 +326,62 @@ class BrowserActivity : AppCompatActivity() {
             .setNegativeButton("Cancel", null).show()
     }
 
+
+    private fun bookmarkCurrentPage() {
+        val url = address.text.toString().trim()
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            android.widget.Toast.makeText(this, "Open a website before bookmarking.", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        browserLibrary.addBookmark(url, url)
+        android.widget.Toast.makeText(this, "Bookmark saved in this profile.", android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    private fun libraryDialog() {
+        val bookmarks = browserLibrary.bookmarks()
+        val history = browserLibrary.history()
+        val labels = ArrayList<String>()
+        val urls = ArrayList<String>()
+        for (i in 0 until bookmarks.length()) {
+            val item = bookmarks.optJSONObject(i) ?: continue
+            labels.add("★ " + item.optString("title", item.optString("url")))
+            urls.add(item.optString("url"))
+        }
+        for (i in 0 until history.length()) {
+            val item = history.optJSONObject(i) ?: continue
+            labels.add("↗ " + item.optString("url"))
+            urls.add(item.optString("url"))
+        }
+        AlertDialog.Builder(this).setTitle("This profile's library")
+            .setItems(arrayOf("Open saved item", "Manage bookmarks", "Clear browsing history")) { _, which ->
+                when (which) {
+                    0 -> if (labels.isEmpty()) {
+                        android.widget.Toast.makeText(this, "No bookmarks or history yet.", android.widget.Toast.LENGTH_SHORT).show()
+                    } else AlertDialog.Builder(this).setTitle("Bookmarks and recent history")
+                        .setItems(labels.toTypedArray()) { _, index -> urls.getOrNull(index)?.let { session.loadUri(it) } }
+                        .setNegativeButton("Close", null).show()
+                    1 -> manageBookmarks()
+                    2 -> AlertDialog.Builder(this).setMessage("Clear this profile's browsing history? Bookmarks and saved website logins will not be changed.")
+                        .setPositiveButton("Clear") { _, _ -> browserLibrary.clearHistory(); android.widget.Toast.makeText(this, "History cleared.", android.widget.Toast.LENGTH_SHORT).show() }
+                        .setNegativeButton("Cancel", null).show()
+                }
+            }.setNegativeButton("Close", null).show()
+    }
+
+    private fun manageBookmarks() {
+        val rows = browserLibrary.bookmarks()
+        if (rows.length() == 0) {
+            android.widget.Toast.makeText(this, "No bookmarks saved in this profile.", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val items = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
+        AlertDialog.Builder(this).setTitle("Remove a bookmark")
+            .setItems(items.map { it.optString("title", it.optString("url")) }.toTypedArray()) { _, index ->
+                browserLibrary.removeBookmark(items[index].optString("url"))
+                android.widget.Toast.makeText(this, "Bookmark removed.", android.widget.Toast.LENGTH_SHORT).show()
+            }.setNegativeButton("Close", null).show()
+    }
+
     private fun reloadFromPc(pid: String) {
         statusLine.text = "Loading your saved logins from the cloud..."
         forcing = true
