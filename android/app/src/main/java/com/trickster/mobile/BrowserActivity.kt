@@ -377,13 +377,13 @@ class BrowserActivity : AppCompatActivity() {
             return
         }
         val text = buildString {
-            append("Trickster bookmarks\\n\\n")
+            append("Trickster bookmarks\n\n")
             for (i in 0 until rows.length()) {
                 val item = rows.optJSONObject(i) ?: continue
                 append(item.optString("title", item.optString("url")))
-                append('\\n')
+                append('\n')
                 append(item.optString("url"))
-                append("\\n\\n")
+                append("\n\n")
             }
         }.trim()
         val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
