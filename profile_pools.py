@@ -69,6 +69,13 @@ WINDOWS_GPUS = [
     {"label": "AMD Radeon Vega 8 (integrated)", "vendor": "Google Inc. (AMD)", "renderer": "ANGLE (AMD, AMD Radeon(TM) Vega 8 Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)"},
     {"label": "AMD Radeon 680M (integrated)", "vendor": "Google Inc. (AMD)", "renderer": "ANGLE (AMD, AMD Radeon(TM) 680M Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)"},
     {"label": "AMD Radeon 780M (integrated)", "vendor": "Google Inc. (AMD)", "renderer": "ANGLE (AMD, AMD Radeon(TM) 780M Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)"},
+    {"label": "NVIDIA GeForce RTX 4070 SUPER", "vendor": "Google Inc. (NVIDIA)", "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 SUPER Direct3D11 vs_5_0 ps_5_0, D3D11)"},
+    {"label": "NVIDIA GeForce RTX 4080 SUPER", "vendor": "Google Inc. (NVIDIA)", "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 4080 SUPER Direct3D11 vs_5_0 ps_5_0, D3D11)"},
+    {"label": "NVIDIA GeForce RTX 5070", "vendor": "Google Inc. (NVIDIA)", "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5070 Direct3D12 vs_6_0 ps_6_0, D3D12)"},
+    {"label": "NVIDIA GeForce RTX 5070 Ti", "vendor": "Google Inc. (NVIDIA)", "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5070 Ti Direct3D12 vs_6_0 ps_6_0, D3D12)"},
+    {"label": "NVIDIA GeForce RTX 5080", "vendor": "Google Inc. (NVIDIA)", "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 Direct3D12 vs_6_0 ps_6_0, D3D12)"},
+    {"label": "NVIDIA GeForce RTX 5090", "vendor": "Google Inc. (NVIDIA)", "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5090 Direct3D12 vs_6_0 ps_6_0, D3D12)"},
+    {"label": "AMD Radeon RX 9070 XT", "vendor": "Google Inc. (AMD)", "renderer": "ANGLE (AMD, AMD Radeon RX 9070 XT Direct3D12 vs_6_0 ps_6_0, D3D12)"},
 ]
 
 # ============================================================
@@ -115,12 +122,24 @@ ANDROID_PHONES = [
     {"label": "OnePlus 11", "ua": _android_ua("CPH2449", "14"), "gpu_vendor": "Qualcomm", "gpu_renderer": "ANGLE (Qualcomm, Adreno (TM) 740, OpenGL ES 3.2)", "viewport": {"width": 412, "height": 919}, "hardware_concurrency": 8, "device_memory": 16, "device_scale_factor": 3.0},
     {"label": "Xiaomi 13", "ua": _android_ua("2211133C", "14"), "gpu_vendor": "Qualcomm", "gpu_renderer": "ANGLE (Qualcomm, Adreno (TM) 740, OpenGL ES 3.2)", "viewport": {"width": 412, "height": 915}, "hardware_concurrency": 8, "device_memory": 8, "device_scale_factor": 2.875},
     {"label": "Motorola Edge 40", "ua": _android_ua("motorola edge 40", "13"), "gpu_vendor": "MediaTek", "gpu_renderer": "ANGLE (ARM, Mali-G68 MC4, OpenGL ES 3.2)", "viewport": {"width": 412, "height": 919}, "hardware_concurrency": 8, "device_memory": 8, "device_scale_factor": 2.625},
+    {"label": "Google Pixel 9", "ua": _android_ua("Pixel 9", "15"), "gpu_vendor": "Google", "gpu_renderer": "ANGLE (Google, Mali-G715, OpenGL ES 3.2)", "viewport": {"width": 412, "height": 915}, "hardware_concurrency": 8, "device_memory": 12, "device_scale_factor": 2.625},
+    {"label": "Google Pixel 9 Pro", "ua": _android_ua("Pixel 9 Pro", "15"), "gpu_vendor": "Google", "gpu_renderer": "ANGLE (Google, Mali-G715, OpenGL ES 3.2)", "viewport": {"width": 448, "height": 998}, "hardware_concurrency": 8, "device_memory": 16, "device_scale_factor": 3.0},
+    {"label": "Google Pixel 9 Pro XL", "ua": _android_ua("Pixel 9 Pro XL", "15"), "gpu_vendor": "Google", "gpu_renderer": "ANGLE (Google, Mali-G715, OpenGL ES 3.2)", "viewport": {"width": 448, "height": 998}, "hardware_concurrency": 8, "device_memory": 16, "device_scale_factor": 3.0},
+    {"label": "Google Pixel 10", "ua": _android_ua("Pixel 10", "16"), "gpu_vendor": "Google", "gpu_renderer": "ANGLE (Google, Mali-G715, OpenGL ES 3.2)", "viewport": {"width": 412, "height": 915}, "hardware_concurrency": 8, "device_memory": 12, "device_scale_factor": 2.625},
+    {"label": "Samsung Galaxy S25", "ua": _android_ua("SM-S931B", "15"), "gpu_vendor": "Qualcomm", "gpu_renderer": "ANGLE (Qualcomm, Adreno (TM) 830, OpenGL ES 3.2)", "viewport": {"width": 360, "height": 780}, "hardware_concurrency": 8, "device_memory": 12, "device_scale_factor": 3.0},
+    {"label": "Samsung Galaxy S25 Ultra", "ua": _android_ua("SM-S938B", "15"), "gpu_vendor": "Qualcomm", "gpu_renderer": "ANGLE (Qualcomm, Adreno (TM) 830, OpenGL ES 3.2)", "viewport": {"width": 412, "height": 883}, "hardware_concurrency": 8, "device_memory": 12, "device_scale_factor": 3.5},
+    {"label": "Samsung Galaxy Z Flip6", "ua": _android_ua("SM-F741B", "14"), "gpu_vendor": "Qualcomm", "gpu_renderer": "ANGLE (Qualcomm, Adreno (TM) 750, OpenGL ES 3.2)", "viewport": {"width": 360, "height": 748}, "hardware_concurrency": 8, "device_memory": 12, "device_scale_factor": 3.0},
+    {"label": "Samsung Galaxy Z Fold6", "ua": _android_ua("SM-F956B", "14"), "gpu_vendor": "Qualcomm", "gpu_renderer": "ANGLE (Qualcomm, Adreno (TM) 750, OpenGL ES 3.2)", "viewport": {"width": 673, "height": 841}, "hardware_concurrency": 8, "device_memory": 12, "device_scale_factor": 2.0},
+    {"label": "OnePlus 12", "ua": _android_ua("CPH2581", "14"), "gpu_vendor": "Qualcomm", "gpu_renderer": "ANGLE (Qualcomm, Adreno (TM) 750, OpenGL ES 3.2)", "viewport": {"width": 412, "height": 919}, "hardware_concurrency": 8, "device_memory": 16, "device_scale_factor": 3.0},
+    {"label": "Xiaomi 14", "ua": _android_ua("23127PN0CG", "14"), "gpu_vendor": "Qualcomm", "gpu_renderer": "ANGLE (Qualcomm, Adreno (TM) 750, OpenGL ES 3.2)", "viewport": {"width": 393, "height": 873}, "hardware_concurrency": 8, "device_memory": 12, "device_scale_factor": 3.0},
 ]
 
 ANDROID_TABLETS = [
     {"label": "Samsung Galaxy Tab S8", "ua": _android_ua("SM-X706B", "13"), "gpu_vendor": "Qualcomm", "gpu_renderer": "ANGLE (Qualcomm, Adreno (TM) 730, OpenGL ES 3.2)", "viewport": {"width": 800, "height": 1280}, "hardware_concurrency": 8, "device_memory": 8, "device_scale_factor": 2.0},
     {"label": "Samsung Galaxy Tab S9", "ua": _android_ua("SM-X710", "14"), "gpu_vendor": "Qualcomm", "gpu_renderer": "ANGLE (Qualcomm, Adreno (TM) 740, OpenGL ES 3.2)", "viewport": {"width": 800, "height": 1280}, "hardware_concurrency": 8, "device_memory": 8, "device_scale_factor": 2.0},
     {"label": "Lenovo Tab P11", "ua": _android_ua("Lenovo TB350FU", "13"), "gpu_vendor": "MediaTek", "gpu_renderer": "ANGLE (ARM, Mali-G57 MC3, OpenGL ES 3.2)", "viewport": {"width": 800, "height": 1266}, "hardware_concurrency": 8, "device_memory": 6, "device_scale_factor": 1.5},
+    {"label": "Google Pixel Tablet", "ua": _android_ua("Pixel Tablet", "14"), "gpu_vendor": "Google", "gpu_renderer": "ANGLE (Google, Mali-G710, OpenGL ES 3.2)", "viewport": {"width": 1600, "height": 2560}, "hardware_concurrency": 8, "device_memory": 8, "device_scale_factor": 2.0},
+    {"label": "Samsung Galaxy Tab S10 Ultra", "ua": _android_ua("SM-X920", "14"), "gpu_vendor": "ARM", "gpu_renderer": "ANGLE (ARM, Mali-G720, OpenGL ES 3.2)", "viewport": {"width": 1848, "height": 2960}, "hardware_concurrency": 8, "device_memory": 12, "device_scale_factor": 2.0},
 ]
 
 # ============================================================
@@ -143,6 +162,9 @@ IOS_PHONES = [
     {"label": "iPhone 14 (weak spoof)", "ua": _ios_ua("iPhone14,7", "17_5"), "gpu_vendor": "Apple", "gpu_renderer": "ANGLE (Apple, Apple A15 GPU, OpenGL ES 3.2)", "viewport": {"width": 390, "height": 844}, "hardware_concurrency": 6, "device_memory": 6, "device_scale_factor": 3.0},
     {"label": "iPhone 15 (weak spoof)", "ua": _ios_ua("iPhone15,4", "17_5"), "gpu_vendor": "Apple", "gpu_renderer": "ANGLE (Apple, Apple A16 GPU, OpenGL ES 3.2)", "viewport": {"width": 393, "height": 852}, "hardware_concurrency": 6, "device_memory": 6, "device_scale_factor": 3.0},
     {"label": "iPhone 15 Pro (weak spoof)", "ua": _ios_ua("iPhone16,1", "17_5"), "gpu_vendor": "Apple", "gpu_renderer": "ANGLE (Apple, Apple A17 Pro GPU, OpenGL ES 3.2)", "viewport": {"width": 393, "height": 852}, "hardware_concurrency": 6, "device_memory": 8, "device_scale_factor": 3.0},
+    {"label": "iPhone 16 (weak spoof)", "ua": _ios_ua("iPhone17,3", "18_0"), "gpu_vendor": "Apple", "gpu_renderer": "ANGLE (Apple, Apple A18 GPU, OpenGL ES 3.2)", "viewport": {"width": 393, "height": 852}, "hardware_concurrency": 6, "device_memory": 8, "device_scale_factor": 3.0},
+    {"label": "iPhone 16 Pro (weak spoof)", "ua": _ios_ua("iPhone17,1", "18_0"), "gpu_vendor": "Apple", "gpu_renderer": "ANGLE (Apple, Apple A18 Pro GPU, OpenGL ES 3.2)", "viewport": {"width": 402, "height": 874}, "hardware_concurrency": 6, "device_memory": 8, "device_scale_factor": 3.0},
+    {"label": "iPhone 17 (weak spoof)", "ua": _ios_ua("iPhone18,3", "26_0"), "gpu_vendor": "Apple", "gpu_renderer": "ANGLE (Apple, Apple A19 GPU, OpenGL ES 3.2)", "viewport": {"width": 402, "height": 874}, "hardware_concurrency": 6, "device_memory": 8, "device_scale_factor": 3.0},
 ]
 
 IOS_TABLETS = [
