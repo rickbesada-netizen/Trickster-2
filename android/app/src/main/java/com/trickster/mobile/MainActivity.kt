@@ -491,7 +491,7 @@ class MainActivity : AppCompatActivity() {
             "Engine compatibility",
             "Windows: uses the saved Chromium fingerprint settings.",
             "Android: this phone opens the profile in Firefox GeckoView. The saved Chromium user-agent and WebGL values are not forced onto GeckoView, so the browser identifies its actual engine."
-        ).joinToString("\\n")
+        ).joinToString("\n")
         val body = TextView(this).apply {
             text = details
             textSize = 13f
