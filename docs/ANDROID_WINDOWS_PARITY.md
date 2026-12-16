@@ -82,6 +82,23 @@ Keep GeckoView as the Android browser engine. Do not replace it with Android Web
 7. Native automation builder and timed scheduler.
 8. Backup/restore, sync conflict handling, health diagnostics and remaining administration parity.
 
+
+### 9. Cross-platform device and browser emulation catalogue
+- Build a shared, versioned catalogue of realistic device profiles that both Android and Windows can browse and select.
+- Include phone, tablet, desktop and laptop classes, with manufacturer/model families and coherent screen size, resolution, pixel ratio, touch, memory and CPU-core metadata where supported.
+- Include Android OS release families and Windows release families, plus iOS/iPadOS and macOS profile presets only where the active browser engine can represent the relevant signals honestly.
+- Include browser families and version presets (Chromium/Chrome, Edge, Firefox and GeckoView runtime versions) with explicit engine/version compatibility. Do not let a profile claim a browser version that the engine is not actually running.
+- Offer searchable categories, favourites, filters, profile preview, random selection from a compatible pool, and bulk assignment with a review step.
+- Keep linked signals coherent: OS, browser engine/version, user agent, platform, screen metrics, touch capability, locale, timezone, language and graphics capabilities. Flag combinations that cannot be represented or verified.
+- Show per-signal support status: supported, approximated, unsupported, or runtime-controlled. Never label a preset as a full emulator when it only changes a subset of browser-exposed values.
+- Add a compatibility matrix so a user can see which presets are usable on Android GeckoView versus Windows Chromium/Patchright before applying them.
+- Keep templates separate from live profile data. Updating the catalogue must not silently rewrite existing profiles; users explicitly choose whether to apply a newer template.
+- Add regression tests for template schema, consistency rules, engine capability mapping and version compatibility.
+
+## Device emulation terminology and limits
+
+“Device emulation” in Trickster means a browser profile that configures the device and browser characteristics exposed to websites. It does not mean that Android can run a full Windows/iOS operating system virtual machine, or that a browser can reproduce every physical device signal. Android GeckoView and Windows Chromium/Patchright have different capabilities and version lifecycles. The UI must disclose these differences and must not promise identical fingerprints across engines.
+
 ## Definition of done for each feature
 
 - Implemented in Android UI and underlying logic; not just a remote command unless the capability inherently requires another device.
