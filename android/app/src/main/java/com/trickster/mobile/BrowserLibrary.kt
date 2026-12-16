@@ -35,6 +35,15 @@ class BrowserLibrary(context: Context, profileId: String) {
         prefs.edit().putString("bookmarks", rows.toString()).apply()
     }
 
+    @Synchronized fun updateBookmarkTitle(url: String, title: String) {
+        val rows = bookmarks()
+        for (i in 0 until rows.length()) {
+            val item = rows.optJSONObject(i) ?: continue
+            if (item.optString("url") == url) item.put("title", title.ifBlank { url })
+        }
+        prefs.edit().putString("bookmarks", rows.toString()).apply()
+    }
+
     @Synchronized fun removeBookmark(url: String) {
         val rows = bookmarks()
         val next = JSONArray()
