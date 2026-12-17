@@ -18,6 +18,7 @@ import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.Autocomplete
 import androidx.appcompat.app.AlertDialog
+import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.StorageController
 import org.mozilla.geckoview.WebExtension
@@ -73,6 +74,11 @@ class BrowserActivity : AppCompatActivity() {
     private var proxyUser = ""
     private var proxyPass = ""
     private lateinit var browserLibrary: BrowserLibrary
+    private val strictBlocker by lazy { StrictBlockerLink(applicationContext) }
+    private val checker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val ui = Handler(Looper.getMainLooper())
+    // Blocks can start while a page is already open, for example when a schedule begins.
+    private val recheck = object : Runnable { override fun run() { recheckOpenPage(tab); ui.postDelayed(this, 10_000) } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -222,10 +228,13 @@ class BrowserActivity : AppCompatActivity() {
                 override fun onLocationChange(s: GeckoSession, url: String?, perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>, hasUserGesture: Boolean) {
                     if (url == null || (url == "about:blank" && waitingUrl != null)) return
                     this@Tab.url = url; title = ""
-                    if (current) address.setText(url)
+                    if (current) address.setText(if (isWeb(url)) url else "")
+                    recheckOpenPage(this@Tab)   // also catches pages that change their address without loading
                     if (!isPrivate && isWeb(url)) browserLibrary.addHistory(url)
                 }
                 override fun onCanGoBack(s: GeckoSession, canGoBack: Boolean) { canBack = canGoBack }
+                override fun onLoadRequest(s: GeckoSession, request: GeckoSession.NavigationDelegate.LoadRequest): GeckoResult<AllowOrDeny>? =
+                    if (!isWeb(request.uri)) null else askStrictBlocker(this@Tab, request.uri)
                 override fun onNewSession(s: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
                     if (tabs.size >= MAX_TABS) { s.loadUri(uri); return null }
                     val t = Tab(null, openedByPage = true, isPrivate = isPrivate).also { it.url = uri; tabs.add(it); linkLoginHelper(it) }
@@ -360,6 +369,28 @@ class BrowserActivity : AppCompatActivity() {
             .setItems(sets.map { "${it.optString("name")} (${it.optJSONArray("tabs")?.length() ?: 0} tabs)" }.toTypedArray()) { _, i -> tabSetActions(sets[i]) }
             .setPositiveButton("Save open tabs") { _, _ -> saveTabSet() }
             .setNegativeButton("Close", null).show()
+    }
+
+    /** Holds every page, private tabs included, until StrictBlocker has answered. */
+    private fun askStrictBlocker(t: Tab, uri: String): GeckoResult<AllowOrDeny> {
+        val answer = GeckoResult<AllowOrDeny>()
+        checker.execute {
+            val block = strictBlocker.check(uri)
+            ui.post {
+                answer.complete(if (block == null) AllowOrDeny.ALLOW else AllowOrDeny.DENY)
+                if (block != null) t.session.loadUri(StrictBlockerLink.page(block))
+            }
+        }
+        return answer
+    }
+
+    private fun recheckOpenPage(t: Tab) {
+        val open = t.url
+        if (!isWeb(open)) return
+        checker.execute {
+            val block = strictBlocker.check(open) ?: return@execute
+            ui.post { if (t.url == open && t.session.isOpen) t.session.loadUri(StrictBlockerLink.page(block)) }
+        }
     }
 
     private fun isWeb(url: String) = url.startsWith("http://") || url.startsWith("https://")
@@ -557,9 +588,13 @@ class BrowserActivity : AppCompatActivity() {
             .setPositiveButton("Close anyway") { _, _ -> finish() }.setNegativeButton("Keep open", null).show()
     }
 
-    override fun onStart() { super.onStart(); AppLock.onStart(this, BrowserLockActivity::class.java) }
+    override fun onStart() {
+        super.onStart(); AppLock.onStart(this, BrowserLockActivity::class.java)
+        if (::tab.isInitialized) { ui.removeCallbacks(recheck); ui.post(recheck) }
+    }
     override fun onStop() {
         if (blocked > 0) { browserLibrary.blockedTotal += blocked; blocked = 0 }
+        ui.removeCallbacks(recheck)
         AppLock.onStop(); super.onStop()
     }
 

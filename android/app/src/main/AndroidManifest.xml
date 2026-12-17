@@ -12,6 +12,9 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
+    <!-- Lets Trickster find StrictBlocker, which decides which pages may open. -->
+    <queries><provider android:authorities="com.example.appblocker.filter" /></queries>
+
     <application
         android:allowBackup="false"
         android:icon="@drawable/ic_launcher"
@@ -19,6 +22,8 @@
         android:theme="@style/Theme.Trickster"
         android:usesCleartextTraffic="false">
 
+        <!-- Tells StrictBlocker that this version asks it before every page. -->
+        <meta-data android:name="com.strictblocker.FILTER_LINK" android:value="1" />
         <activity android:name=".LoginActivity" android:exported="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
