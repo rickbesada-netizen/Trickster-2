@@ -80,10 +80,10 @@ function currentlyVisibleProfiles() {
     if (activeGroupFilter !== null && p.group !== activeGroupFilter) return false;
     if (attentionFilter && !needsAttention(p)) return false;
     if (q) {
-      // Search by profile NO. (exact), name, client or account.
-      if (/^\d+$/.test(q)) return String(p.number) === q;
-      const haystack = [p.id, p.client, p.account].join(' ').toLowerCase();
-      if (!haystack.includes(q)) return false;
+      // Search by profile NO. (exact), name, client, account or phone number.
+      if (/^\d{1,5}$/.test(q) && !q.startsWith('0')) return String(p.number) === q;   // 04… is a phone number
+      const haystack = [p.id, p.client, p.account, p.phone_number, (p.phone_pretty || '').replace(/ /g, '')].join(' ').toLowerCase();
+      if (!haystack.includes(q.replace(/ /g, '')) && !haystack.includes(q)) return false;
     }
     return true;
   });
@@ -105,6 +105,9 @@ function renderRows(profiles) {
     const clientHtml = p.client || p.account
       ? `<button class="client-line" data-client="${p.file}" title="Edit client details">👤 ${escapeHtml(p.client || 'No client')}${p.account ? ` · <span class="client-account">${escapeHtml(p.account)}</span>` : ''}</button>`
       : `<button class="client-line client-line-empty" data-client="${p.file}">+ Add client</button>`;
+    const phoneHtml = p.phone_number
+      ? `<button class="phone-line" data-phone="${p.file}" title="Phone number and codes">📱 ${escapeHtml(p.phone_pretty || p.phone_number)}</button>`
+      : `<button class="phone-line phone-line-empty" data-phone="${p.file}">+ Add phone</button>`;
     tr.innerHTML = `
       <td class="col-checkbox"><input type="checkbox" data-file="${p.file}" ${selectedFiles.has(p.file) ? 'checked' : ''} /></td>
       <td class="col-tag"><span class="row-tag" style="background:${seedToColor(p.canvas_seed)}">${p.number || (i + 1)}</span></td>
@@ -112,6 +115,7 @@ function renderRows(profiles) {
         <button class="cell-title cell-title-btn" data-rename="${p.file}" title="Click to rename">${p.id} ✎</button>
         <div class="cell-sub">${p.os}${groupHtml}</div>
         <div class="cell-sub">${clientHtml}</div>
+        <div class="cell-sub">${phoneHtml}</div>
         ${signinHtml(p)}
       </td>
       <td class="cell-detail">${p.gpu || 'GPU unknown'}</td>
@@ -315,6 +319,12 @@ tbody.addEventListener('click', async (e) => {
   const renameFile = e.target.getAttribute('data-rename');
   if (renameFile) {
     openRenameModal(renameFile);
+    return;
+  }
+
+  const phoneBtn = e.target.closest('[data-phone]');
+  if (phoneBtn) {
+    openPhoneModal(phoneBtn.getAttribute('data-phone'));
     return;
   }
 
@@ -2127,4 +2137,179 @@ document.getElementById('android-new').addEventListener('click', async () => {
   if (androidTimer) clearInterval(androidTimer);
   androidTimer = setInterval(refreshAndroid, 1500);
   refreshAndroid();
+});
+
+
+// --- TrickLine: each profile's phone number and the codes it receives ---
+const phoneModal = document.getElementById('phone-modal');
+const phoneSelect = document.getElementById('phone-select');
+const phoneNote = document.getElementById('phone-note');
+const phoneTexts = document.getElementById('phone-texts');
+let phoneFile = null, phoneNumber = '', phoneTimer = null, phoneNumbers = [];
+
+function codeCell(code) {
+  return code ? `<button class="code-chip" data-copy-code="${escapeHtml(code)}" title="Copy">${escapeHtml(code)}</button>` : '<span class="code-empty">—</span>';
+}
+
+async function copyCode(code, noteEl) {
+  try { await navigator.clipboard.writeText(code); noteEl.textContent = `Copied ${code}. Paste it into the site.`; }
+  catch { noteEl.textContent = `Code: ${code} (couldn't copy it, type it in)`; }
+  setStatus(`Copied code ${code}.`, 'ok');
+}
+
+function showPhoneCurrent() {
+  const p = allProfiles.find(x => x.file === phoneFile);
+  document.getElementById('phone-current').textContent = phoneNumber ? (p && p.phone_pretty) || phoneNumber : 'No number linked yet';
+  document.getElementById('phone-unlink').disabled = !phoneNumber;
+  document.getElementById('phone-copy-number').disabled = !phoneNumber;
+  if (!phoneNumber) phoneNote.textContent = 'Pick one of your TrickLine numbers and click Link. Use it when a site asks for a phone number, and its codes show up here.';
+}
+
+async function loadPhoneNumbers() {
+  const res = await window.pywebview.api.trickline_numbers();
+  if (!res.ok) { phoneNote.textContent = res.message; return; }
+  phoneNumbers = res.numbers;
+  const me = allProfiles.find(x => x.file === phoneFile);
+  phoneSelect.innerHTML = phoneNumbers.map(n => {
+    const others = n.used_by.filter(id => !me || id !== me.id);
+    const extra = others.length ? `used by ${others.join(', ')}` : (n.label || 'free');
+    return `<option value="${escapeHtml(n.e164)}">${escapeHtml(n.pretty)}  ·  ${escapeHtml(extra)}</option>`;
+  }).join('');
+  if (phoneNumbers.some(n => n.e164 === phoneNumber)) phoneSelect.value = phoneNumber;
+  else {
+    const free = phoneNumbers.find(n => !n.used_by.length);
+    if (free) phoneSelect.value = free.e164;
+  }
+  if (!phoneNumbers.length) phoneNote.textContent = 'Your TrickLine has no numbers yet. Buy one in TrickLine: Numbers, then come back.';
+}
+
+async function refreshPhoneTexts() {
+  if (phoneModal.hidden) return;
+  if (!phoneNumber) { phoneTexts.innerHTML = ''; return; }
+  const asked = phoneNumber;
+  const res = await window.pywebview.api.trickline_messages(asked, 30);
+  if (phoneModal.hidden || asked !== phoneNumber) return;
+  if (!res.ok) { phoneNote.textContent = res.message; return; }
+  phoneTexts.innerHTML = res.messages.map(m => `<tr><td>${escapeHtml(m.when)}</td><td>${escapeHtml(m.pretty_sender)}</td>
+    <td>${codeCell(m.code)}</td><td class="code-text">${escapeHtml(m.body)}</td></tr>`).join('')
+    || '<tr><td colspan="4" class="code-empty">No texts yet.</td></tr>';
+  const newest = res.messages.find(m => m.code);
+  if (!phoneNote.textContent.startsWith('Copied')) {
+    phoneNote.textContent = newest ? `Newest code: ${newest.code} (${newest.when}). Updates every few seconds.`
+      : 'No codes yet. Ask the site to send one; it shows up here within a few seconds.';
+  }
+}
+
+async function openPhoneModal(file) {
+  const p = allProfiles.find(x => x.file === file);
+  if (!p) return;
+  const st = await window.pywebview.api.trickline_status();
+  if (!st.connected) { openTextsModal('Connect TrickLine first, then link a number to this profile.'); return; }
+  phoneFile = file; phoneNumber = p.phone_number || '';
+  document.getElementById('phone-modal-title').textContent = p.id;
+  document.getElementById('phone-modal-sub').textContent = `Profile NO. ${p.number}${p.client ? ' · ' + p.client : ''}`;
+  phoneNote.textContent = ''; phoneTexts.innerHTML = ''; phoneSelect.innerHTML = '<option>Loading…</option>';
+  phoneModal.hidden = false;
+  showPhoneCurrent();
+  await loadPhoneNumbers();
+  refreshPhoneTexts();
+  clearInterval(phoneTimer);
+  phoneTimer = setInterval(refreshPhoneTexts, 5000);
+}
+
+function closePhoneModal() {
+  phoneModal.hidden = true; phoneFile = null; clearInterval(phoneTimer);
+}
+
+async function linkPhone(number) {
+  const res = await window.pywebview.api.trickline_link(phoneFile, number);
+  setStatus(res.message, res.ok ? 'ok' : 'bad');
+  if (!res.ok) { phoneNote.textContent = res.message; return; }
+  phoneNumber = number;
+  const file = phoneFile;
+  await loadProfiles();
+  if (phoneFile !== file) return;
+  phoneNote.textContent = '';
+  showPhoneCurrent(); await loadPhoneNumbers(); refreshPhoneTexts();
+}
+
+document.getElementById('phone-link').addEventListener('click', async () => {
+  const number = phoneSelect.value;
+  if (!number || !number.startsWith('+')) return;
+  const n = phoneNumbers.find(x => x.e164 === number);
+  const me = allProfiles.find(x => x.file === phoneFile);
+  const others = n ? n.used_by.filter(id => !me || id !== me.id) : [];
+  if (others.length && !confirm(`${n.pretty} is already linked to ${others.join(', ')}. Link it to this profile too? Both will see the same texts.`)) return;
+  await linkPhone(number);
+});
+document.getElementById('phone-unlink').addEventListener('click', async () => {
+  if (!phoneNumber || !confirm('Unlink this number from the profile? The number stays in TrickLine.')) return;
+  await linkPhone('');
+});
+document.getElementById('phone-copy-number').addEventListener('click', async () => {
+  const p = allProfiles.find(x => x.file === phoneFile);
+  const local = ((p && p.phone_pretty) || phoneNumber).replace(/ /g, '');
+  await copyCode(local.startsWith('0') ? local : phoneNumber, phoneNote);
+});
+document.getElementById('phone-close').addEventListener('click', closePhoneModal);
+phoneModal.addEventListener('click', (e) => {
+  if (e.target === phoneModal) closePhoneModal();
+  const chip = e.target.closest('[data-copy-code]');
+  if (chip) copyCode(chip.getAttribute('data-copy-code'), phoneNote);
+});
+
+// --- Texts & Codes (every number) and connecting TrickLine ---
+const textsModal = document.getElementById('texts-modal');
+const tlMessage = document.getElementById('tl-message');
+let textsTimer = null;
+
+async function refreshInbox() {
+  if (textsModal.hidden || document.getElementById('tl-inbox').hidden) return;
+  const res = await window.pywebview.api.trickline_messages(null, 60);
+  if (textsModal.hidden) return;
+  if (!res.ok) { tlMessage.textContent = res.message; return; }
+  if (tlMessage.textContent.startsWith('Couldn')) tlMessage.textContent = '';
+  document.getElementById('tl-texts').innerHTML = res.messages.map(m => `<tr><td>${escapeHtml(m.when)}</td>
+    <td>${escapeHtml(m.profiles.join(', ') || 'Not linked')}</td><td>${escapeHtml(m.pretty_number)}</td>
+    <td>${codeCell(m.code)}</td><td class="code-text">${escapeHtml(m.body)}</td></tr>`).join('')
+    || '<tr><td colspan="5" class="code-empty">No texts yet. They show up here a few seconds after they arrive.</td></tr>';
+}
+
+async function openTextsModal(message) {
+  const st = await window.pywebview.api.trickline_status();
+  document.getElementById('tl-connect').hidden = st.connected;
+  document.getElementById('tl-inbox').hidden = !st.connected;
+  document.getElementById('tl-disconnect').hidden = !st.connected;
+  document.getElementById('tl-url').value = st.url;
+  document.getElementById('tl-key').value = '';
+  document.getElementById('tl-texts').innerHTML = '';
+  tlMessage.textContent = message || '';
+  textsModal.hidden = false;
+  clearInterval(textsTimer);
+  if (st.connected) { refreshInbox(); textsTimer = setInterval(refreshInbox, 5000); }
+  else document.getElementById('tl-key').focus();
+}
+
+function closeTextsModal() { textsModal.hidden = true; clearInterval(textsTimer); }
+
+document.getElementById('nav-texts').addEventListener('click', (e) => { e.preventDefault(); openTextsModal(); });
+document.getElementById('tl-close').addEventListener('click', closeTextsModal);
+textsModal.addEventListener('click', (e) => {
+  if (e.target === textsModal) closeTextsModal();
+  const chip = e.target.closest('[data-copy-code]');
+  if (chip) copyCode(chip.getAttribute('data-copy-code'), tlMessage);
+});
+document.getElementById('tl-connect-btn').addEventListener('click', async (e) => {
+  e.target.disabled = true; tlMessage.textContent = 'Checking…';
+  const res = await window.pywebview.api.trickline_connect(document.getElementById('tl-url').value, document.getElementById('tl-key').value);
+  e.target.disabled = false;
+  if (!res.ok) { tlMessage.textContent = res.message; return; }
+  setStatus(res.message, 'ok');
+  await openTextsModal(res.message + ' Click "+ Add phone" under a profile to give it a number.');
+});
+document.getElementById('tl-disconnect').addEventListener('click', async () => {
+  if (!confirm('Disconnect TrickLine? Your profiles keep their numbers, but codes stop showing until you connect again.')) return;
+  const res = await window.pywebview.api.trickline_disconnect();
+  setStatus(res.message, 'ok');
+  await openTextsModal(res.message);
 });

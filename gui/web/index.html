@@ -61,6 +61,7 @@
         <a class="nav-item" id="nav-devices" href="#">My Computers</a>
         <a class="nav-item" id="nav-android" href="#">Android Emulator</a>
         <a class="nav-item" id="nav-clients" href="#">Clients</a>
+        <a class="nav-item" id="nav-texts" href="#">Texts &amp; Codes</a>
         <a class="nav-item" id="nav-health" href="#">Health &amp; Backups</a>
       </div>
       <div class="nav-section">
@@ -391,6 +392,57 @@
       <div class="modal-actions">
         <button class="btn btn-ghost" id="client-cancel">Cancel</button>
         <button class="btn btn-primary" id="client-save">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TrickLine: one profile's phone number and its codes -->
+  <div class="modal-overlay" id="phone-modal" hidden>
+    <div class="modal modal-phone" role="dialog" aria-labelledby="phone-modal-title">
+      <h2 id="phone-modal-title">Phone</h2>
+      <p class="modal-sub" id="phone-modal-sub"></p>
+      <div class="phone-current" id="phone-current"></div>
+      <p class="modal-sub" id="phone-note"></p>
+      <div class="phone-pick">
+        <select id="phone-select"></select>
+        <button class="btn btn-primary btn-small" id="phone-link">Link</button>
+        <button class="btn btn-ghost btn-small" id="phone-unlink">Unlink</button>
+      </div>
+      <div class="nav-label" style="margin-top:14px;">Texts received</div>
+      <table class="plan-table code-table">
+        <thead><tr><th style="width:70px">When</th><th style="width:115px">From</th><th style="width:110px">Code</th><th>Text</th></tr></thead>
+        <tbody id="phone-texts"></tbody>
+      </table>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="phone-copy-number">Copy number</button>
+        <button class="btn btn-ghost" id="phone-close">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TrickLine: every number's texts, and connecting TrickLine -->
+  <div class="modal-overlay" id="texts-modal" hidden>
+    <div class="modal modal-phone" role="dialog" aria-labelledby="texts-modal-title">
+      <h2 id="texts-modal-title">Texts &amp; Codes</h2>
+      <div id="tl-connect" hidden>
+        <p class="modal-sub">TrickLine keeps your phone numbers and the texts they receive. Make a key in TrickLine: <strong>Settings → Trickster link</strong>. Then paste the site address and the key here.</p>
+        <label class="field"><span>TrickLine address</span><input type="text" id="tl-url" autocomplete="off" spellcheck="false" /></label>
+        <label class="field"><span>Key (starts with tlk_)</span><input type="password" id="tl-key" autocomplete="off" spellcheck="false" /></label>
+        <div class="modal-actions" style="justify-content:flex-start;margin-top:0;">
+          <button class="btn btn-primary" id="tl-connect-btn">Connect</button>
+        </div>
+      </div>
+      <div id="tl-inbox" hidden>
+        <p class="modal-sub">Every text your TrickLine numbers received, newest first. Click a code to copy it. Updates every few seconds.</p>
+        <table class="plan-table code-table">
+          <thead><tr><th style="width:70px">When</th><th style="width:150px">Profile</th><th style="width:105px">Number</th><th style="width:110px">Code</th><th>Text</th></tr></thead>
+          <tbody id="tl-texts"></tbody>
+        </table>
+      </div>
+      <p class="modal-sub" id="tl-message"></p>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="tl-disconnect" hidden>Disconnect TrickLine</button>
+        <button class="btn btn-ghost" id="tl-close">Close</button>
       </div>
     </div>
   </div>

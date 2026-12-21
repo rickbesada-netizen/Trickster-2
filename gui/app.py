@@ -48,6 +48,7 @@ import launcher
 import extension_policy
 import android_emulator
 import updater
+import trickline_link
 
 # Same reasoning as launcher.py: bundled resources (the gui/web HTML/CSS/JS)
 # vs. writable/persistent data (profiles/) need different base paths once
@@ -557,6 +558,8 @@ class Api:
                     "group": (data.get("group") or "").strip() or None,
                     "client": (data.get("client") or "").strip(),
                     "account": (data.get("account") or "").strip(),
+                    "phone_number": (data.get("phone_number") or "").strip(),
+                    "phone_pretty": trickline_link.pretty_number((data.get("phone_number") or "").strip()),
                     "google": self._google_status(data.get("profile_id", path.stem), path, data),
                     "home_elsewhere": self._home_elsewhere(data),
                 })
@@ -708,6 +711,110 @@ class Api:
         data["client_updated_at"] = time.time()
         path.write_text(json.dumps(data, indent=2))
         return {"ok": True, "message": self._auto_push("Client details saved")}
+
+    # --- TrickLine: each profile's phone number and the codes it receives ---
+    # TrickLine (the phone-number website) keeps the numbers and the texts.
+    # A profile only stores which number it uses ("phone_number"), so it
+    # rides along with cloud sync like "client" does.
+
+    def _trickline(self):
+        return trickline_link.TrickLineSettings(WRITABLE_DIR / "trickline.json")
+
+    def _trickline_do(self, fn):
+        client = self._trickline().client()
+        if client is None:
+            return {"ok": False, "connected": False, "message": "Connect TrickLine first."}
+        try:
+            return {"ok": True, "connected": True, **fn(client)}
+        except trickline_link.TrickLineError as e:
+            return {"ok": False, "connected": True, "message": str(e)}
+        except Exception as e:
+            return {"ok": False, "connected": True, "message": f"Something went wrong: {e}"}
+
+    def _phone_owners(self):
+        """{number: [profile names]}. Reads only what it needs: this runs every few seconds."""
+        owners = {}
+        for path in self._profile_files():
+            try:
+                data = json.loads(path.read_text())
+            except (json.JSONDecodeError, OSError):
+                continue
+            number = (data.get("phone_number") or "").strip()
+            if number:
+                owners.setdefault(number, []).append(data.get("profile_id", path.stem))
+        return owners
+
+    def trickline_status(self):
+        s = self._trickline().load()
+        return {"connected": bool(s["url"] and s["key"]), "url": s["url"] or "https://trickline-tricks.netlify.app"}
+
+    def trickline_connect(self, url, key):
+        key = (key or "").strip()
+        if not key.startswith("tlk_"):
+            return {"ok": False, "message": "That doesn't look like a TrickLine key. It starts with tlk_."}
+        try:
+            client = trickline_link.TrickLineClient(url, key)
+            info = client.ping()
+        except trickline_link.TrickLineError as e:
+            return {"ok": False, "message": str(e)}
+        self._trickline().save(client.url, key)
+        mode = ", in test mode (pretend numbers)" if info.get("provider") == "mock" else ""
+        return {"ok": True, "message": f"Connected to {info.get('business', 'TrickLine')}{mode}."}
+
+    def trickline_disconnect(self):
+        self._trickline().clear()
+        return {"ok": True, "message": "Disconnected. Your profiles keep their numbers."}
+
+    def trickline_numbers(self):
+        def go(client):
+            used = self._phone_owners()
+            return {"numbers": [{**n, "pretty": trickline_link.pretty_number(n["e164"]), "used_by": used.get(n["e164"], [])}
+                                for n in client.numbers()]}
+        return self._trickline_do(go)
+
+    def trickline_messages(self, number=None, limit=30):
+        def go(client):
+            owners = self._phone_owners()
+            views = []
+            for m in client.messages(number or None, limit=int(limit or 30)):
+                v = trickline_link.message_view(m)
+                v["pretty_number"] = trickline_link.pretty_number(v["number"])
+                v["pretty_sender"] = trickline_link.pretty_number(v["sender"]) if trickline_link.valid_number(v["sender"]) else v["sender"]
+                v["profiles"] = owners.get(v["number"], [])
+                views.append(v)
+            return {"messages": views}
+        return self._trickline_do(go)
+
+    def trickline_link(self, filename, number):
+        number = (number or "").strip()
+        if number and not trickline_link.valid_number(number):
+            return {"ok": False, "message": "That number doesn't look right."}
+        path = PROFILES_DIR / filename
+        if not path.exists():
+            return {"ok": False, "message": "Profile not found"}
+        try:
+            data = json.loads(path.read_text())
+        except (json.JSONDecodeError, OSError) as e:
+            return {"ok": False, "message": f"Couldn't read profile: {e}"}
+        old = (data.get("phone_number") or "").strip()
+        data["phone_number"] = number           # kept even when empty, so unlinking syncs too
+        data["client_updated_at"] = time.time()
+        path.write_text(json.dumps(data, indent=2))
+        name = data.get("profile_id", path.stem)
+        client = self._trickline().client()
+        if client:
+            # Name the number after the profile in TrickLine too. Nice to have, so failures are ignored.
+            def label():
+                try:
+                    if old and old != number:
+                        client.set_label(old, "")
+                    if number:
+                        client.set_label(number, " · ".join(x for x in (name, data.get("client") or "") if x)[:80])
+                except Exception:
+                    pass
+            threading.Thread(target=label, daemon=True).start()
+        text = f"{name} now uses {trickline_link.pretty_number(number)}" if number else f"Number unlinked from {name}"
+        return {"ok": True, "message": self._auto_push(text)}
 
     # --- Groups ---
     # A group is nothing more than a free-text "group" field stored on

@@ -26,6 +26,7 @@ python -m PyInstaller --name Trickster --onefile --windowed --noconfirm ^
   --hidden-import chromium_engine ^
   --hidden-import updater ^
   --hidden-import fleet_scheduler ^
+  --hidden-import trickline_link ^
   --collect-all tzdata ^
   --hidden-import win32crypt ^
   --hidden-import PIL.Image ^

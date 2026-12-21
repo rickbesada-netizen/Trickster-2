@@ -865,3 +865,20 @@ body {
 .android-new input { flex: 1; }
 .android-warning { color: #e8b04b; }
 .android-template { font-size: 11px; color: var(--accent); border: 1px solid currentColor; border-radius: 10px; padding: 1px 6px; margin-left: 6px; }
+
+/* TrickLine: phone number line, phone and texts windows */
+.phone-line { background: none; border: 0; padding: 0; margin-top: 2px; color: var(--text); font: inherit; cursor: pointer; text-align: left; }
+.phone-line:hover { text-decoration: underline; }
+.phone-line-empty { color: var(--accent); opacity: 0.6; }
+.modal-phone { width: 720px; }
+.phone-current { font-size: 20px; font-weight: 700; margin: 2px 0 4px; }
+.phone-pick { display: flex; gap: 8px; align-items: center; }
+.phone-pick select { flex: 1; background: var(--input-bg, rgba(255,255,255,0.06)); color: inherit; border: 1px solid var(--border); border-radius: 6px; padding: 7px 8px; }
+.code-table { table-layout: fixed; }
+.plan-table.code-table td { width: auto !important; }
+.plan-table.code-table th, .plan-table.code-table td { text-align: left !important; overflow-wrap: anywhere; }
+.code-table td { font-size: 12px; vertical-align: top; border-top: 1px solid var(--border); }
+.code-table td.code-text { color: var(--muted); }
+.code-chip { font-family: ui-monospace, Consolas, monospace; font-size: 13px; font-weight: 700; background: none; color: var(--accent); border: 1px solid var(--accent); border-radius: 6px; padding: 2px 8px; cursor: pointer; white-space: nowrap; }
+.code-chip:hover { background: var(--accent); color: var(--panel); }
+.code-empty { color: var(--muted); }
