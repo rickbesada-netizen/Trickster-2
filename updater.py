@@ -155,7 +155,7 @@ try {
   Write-UpdateLog "Trickster exited; starting silent setup"
   $setupArgs = @(
     '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
-    '/NOCLOSEAPPLICATIONS', ('/LOG=' + (Join-Path ([IO.Path]::GetTempPath()) 'trickster_setup.log'))
+    ('/LOG=' + (Join-Path ([IO.Path]::GetTempPath()) 'trickster_setup.log'))
   )
   $process = Start-Process -FilePath $SetupPath -ArgumentList $setupArgs -PassThru -Wait
   Write-UpdateLog "Setup exited with code $($process.ExitCode)"
@@ -172,7 +172,7 @@ try {
     # Quiet install keeps failing: open the normal installer window so the person
     # can see what's wrong and finish it themselves, instead of just giving up.
     Write-UpdateLog "Opening the installer window instead"
-    $process = Start-Process -FilePath $SetupPath -ArgumentList @('/NOCLOSEAPPLICATIONS') -PassThru -Wait
+    $process = Start-Process -FilePath $SetupPath -ArgumentList @('/SUPPRESSMSGBOXES') -PassThru -Wait
     Write-UpdateLog "Visible setup exited with code $($process.ExitCode)"
     if ($process.ExitCode -ne 0) {
       throw "Installer exited with code $($process.ExitCode)"

@@ -18,7 +18,7 @@ UninstallDisplayName=Trickster - Antidetect application
 Compression=lzma2
 SolidCompression=yes
 DisableProgramGroupPage=yes
-CloseApplications=yes
+CloseApplications=force
 RestartApplications=no
 WizardStyle=modern
 
@@ -38,6 +38,36 @@ Filename: "{app}\Trickster.exe"; Description: "Open Trickster now"; Flags: nowai
 ; The detached update helper restarts Trickster after setup finishes.
 
 [Code]
+// Trickster can still be closing (or a second copy open) when the installer starts,
+// so Trickster.exe can't be replaced and setup stops with "unable to close
+// applications" or exit code 1. Close it first and wait until the file is free.
+function FileIsFree(const Path: String): Boolean;
+var
+  Tmp: String;
+begin
+  Result := True;
+  if not FileExists(Path) then Exit;
+  Tmp := Path + '.trickster-check';
+  Result := RenameFile(Path, Tmp);
+  if Result then RenameFile(Tmp, Path);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code, I: Integer;
+  Exe: String;
+begin
+  Result := '';
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM Trickster.exe /T /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exe := ExpandConstant('{app}\Trickster.exe');
+  for I := 1 to 30 do
+  begin
+    if FileIsFree(Exe) then Exit;
+    Sleep(1000);
+  end;
+  Result := 'Trickster is still running and could not be closed. Close it in Task Manager (Ctrl+Shift+Esc), then run the installer again.';
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usPostUninstall then
