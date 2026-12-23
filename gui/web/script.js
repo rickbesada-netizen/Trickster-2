@@ -2313,3 +2313,80 @@ document.getElementById('tl-disconnect').addEventListener('click', async () => {
   setStatus(res.message, 'ok');
   await openTextsModal(res.message);
 });
+
+// ---- Managed accounts (shared with Trickster 3) ----
+const managedModal = document.getElementById('managed-modal');
+const managedList = document.getElementById('managed-list');
+const managedEditModal = document.getElementById('managed-edit-modal');
+const TWOFA_LABEL = { authenticator: 'Authenticator app (you hold it)', client_phone: "Client's phone", sms: 'SMS', none: 'No 2FA', unknown: 'Not set yet' };
+const MSTATUS_LABEL = { active: 'Active', needs_signin: 'Needs sign-in', paused: 'Paused' };
+let maEditingId = null;
+
+async function loadManaged() {
+  const result = await window.pywebview.api.cloud_managed_list();
+  if (!result.ok) { managedList.innerHTML = `<p class="modal-sub">${escapeHtml(result.message || 'Could not load.')}</p>`; return; }
+  if (!result.accounts.length) { managedList.innerHTML = `<p class="modal-sub">No accounts yet. Add one as you take on clients.</p>`; return; }
+  managedList.innerHTML = result.accounts.map(a => {
+    const bits = [TWOFA_LABEL[a.twofa] || a.twofa,
+      a.profile_ref ? 'profile ' + escapeHtml(a.profile_ref) : '',
+      a.recovery_email_client ? 'client email recovery ✓' : 'no client recovery ⚠',
+      MSTATUS_LABEL[a.status] || a.status, escapeHtml(a.notes || '')].filter(Boolean).join(' · ');
+    return `<div class="team-member-row${a.status === 'needs_signin' ? ' signin-warn' : ''}">
+      <div style="flex:1"><strong>${escapeHtml(a.client)} — ${escapeHtml(a.platform || '?')}</strong><div class="modal-sub">${bits}</div></div>
+      <button class="btn btn-ghost btn-small" data-ma-edit='${escapeHtml(JSON.stringify(a))}'>Edit</button>
+      <button class="btn btn-ghost btn-small" data-ma-del="${a.id}" data-ma-name="${escapeHtml(a.client)}">Remove</button>
+    </div>`;
+  }).join('');
+}
+
+function openManagedEdit(a) {
+  maEditingId = a.id || null;
+  document.getElementById('managed-edit-title').textContent = a.id ? 'Edit account' : 'Add managed account';
+  document.getElementById('ma-client').value = a.client || '';
+  document.getElementById('ma-platform').value = a.platform || 'YouTube';
+  document.getElementById('ma-profile').value = a.profile_ref || '';
+  document.getElementById('ma-twofa').value = a.twofa || 'unknown';
+  document.getElementById('ma-recovery').checked = !!a.recovery_email_client;
+  document.getElementById('ma-status').value = a.status || 'active';
+  document.getElementById('ma-taken').value = (a.taken_on || '').slice(0, 10);
+  document.getElementById('ma-notes').value = a.notes || '';
+  document.getElementById('ma-error').hidden = true;
+  managedEditModal.hidden = false;
+}
+
+document.getElementById('nav-managed').addEventListener('click', async (e) => {
+  e.preventDefault();
+  managedModal.hidden = false;
+  await loadManaged();
+});
+document.getElementById('managed-close').addEventListener('click', () => { managedModal.hidden = true; });
+managedModal.addEventListener('click', (e) => { if (e.target === managedModal) managedModal.hidden = true; });
+document.getElementById('managed-add').addEventListener('click', () => openManagedEdit({}));
+managedList.addEventListener('click', async (e) => {
+  const edit = e.target.closest('[data-ma-edit]');
+  if (edit) { openManagedEdit(JSON.parse(edit.getAttribute('data-ma-edit'))); return; }
+  const del = e.target.closest('[data-ma-del]');
+  if (del) {
+    if (!confirm(`Stop tracking ${del.getAttribute('data-ma-name')}'s account? This only removes the note here; the account itself is untouched.`)) return;
+    const r = await window.pywebview.api.cloud_managed_delete(del.getAttribute('data-ma-del'));
+    if (r.ok) await loadManaged(); else alert(r.message);
+  }
+});
+document.getElementById('ma-cancel').addEventListener('click', () => { managedEditModal.hidden = true; });
+document.getElementById('ma-save').addEventListener('click', async () => {
+  const fields = {
+    client: document.getElementById('ma-client').value,
+    platform: document.getElementById('ma-platform').value,
+    profile_ref: document.getElementById('ma-profile').value,
+    twofa: document.getElementById('ma-twofa').value,
+    recovery_email_client: document.getElementById('ma-recovery').checked,
+    status: document.getElementById('ma-status').value,
+    taken_on: document.getElementById('ma-taken').value,
+    notes: document.getElementById('ma-notes').value,
+  };
+  const r = maEditingId
+    ? await window.pywebview.api.cloud_managed_update(maEditingId, fields)
+    : await window.pywebview.api.cloud_managed_add(fields);
+  if (r.ok) { managedEditModal.hidden = true; await loadManaged(); }
+  else { const err = document.getElementById('ma-error'); err.textContent = r.message; err.hidden = false; }
+});

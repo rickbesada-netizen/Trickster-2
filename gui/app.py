@@ -2352,6 +2352,35 @@ class Api:
             return {"ok": False, "message": str(e)}
 
 
+    def cloud_managed_list(self):
+        try:
+            return {"ok": True, "accounts": self.cloud.list_managed_accounts()}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "message": str(e), "accounts": []}
+
+    def cloud_managed_add(self, fields):
+        try:
+            if not str((fields or {}).get("client") or "").strip():
+                return {"ok": False, "message": "Enter the client's name."}
+            return {"ok": True, "account": self.cloud.add_managed_account(fields or {})}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "message": str(e)}
+
+    def cloud_managed_update(self, account_id, fields):
+        try:
+            self.cloud.update_managed_account(account_id, fields or {})
+            return {"ok": True}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "message": str(e)}
+
+    def cloud_managed_delete(self, account_id):
+        try:
+            self.cloud.delete_managed_account(account_id)
+            return {"ok": True}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "message": str(e)}
+
+
 APP_TITLE = "Trickster - Antidetect application"
 APP_USER_MODEL_ID = "Trickster.ProfileManager"
 

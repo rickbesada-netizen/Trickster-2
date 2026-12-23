@@ -59,6 +59,7 @@
         <a class="nav-item" id="nav-plan" href="#">Timed Plan</a>
         <a class="nav-item" id="nav-fleet" href="#">Fleet Schedule</a>
         <a class="nav-item" id="nav-devices" href="#">My Computers</a>
+        <a class="nav-item" id="nav-managed" href="#">Managed Accounts</a>
         <a class="nav-item" id="nav-android" href="#">Android Emulator</a>
         <a class="nav-item" id="nav-clients" href="#">Clients</a>
         <a class="nav-item" id="nav-texts" href="#">Texts &amp; Codes</a>
@@ -536,6 +537,51 @@
 
       <div class="modal-actions">
         <button class="btn btn-ghost" id="team-close">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Managed accounts -->
+  <div class="modal-overlay" id="managed-modal" hidden>
+    <div class="modal modal-wide" role="dialog" aria-labelledby="managed-modal-title">
+      <h2 id="managed-modal-title">Managed Accounts</h2>
+      <p class="modal-sub">The client accounts you run, shared with Trickster 3 and across your computers. Don't store passwords or backup codes here &mdash; keep those in your authenticator.</p>
+      <div id="managed-list" class="team-members-list"></div>
+      <div class="modal-actions">
+        <button class="btn btn-primary btn-small" id="managed-add">+ Add account</button>
+        <button class="btn btn-ghost" id="managed-close">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Managed account edit -->
+  <div class="modal-overlay" id="managed-edit-modal" hidden>
+    <div class="modal" role="dialog" aria-labelledby="managed-edit-title">
+      <h2 id="managed-edit-title">Add managed account</h2>
+      <label class="field-label">Client<input type="text" id="ma-client" /></label>
+      <label class="field-label">Platform
+        <select id="ma-platform"><option>YouTube</option><option>Instagram</option><option>TikTok</option><option>X</option><option>Facebook</option><option>Other</option></select>
+      </label>
+      <label class="field-label">Trickster profile (NO. or name)<input type="text" id="ma-profile" /></label>
+      <label class="field-label">2-step verification
+        <select id="ma-twofa">
+          <option value="authenticator">Authenticator app (you hold it)</option>
+          <option value="client_phone">Client's phone</option>
+          <option value="sms">SMS</option>
+          <option value="none">No 2FA</option>
+          <option value="unknown">Not set yet</option>
+        </select>
+      </label>
+      <label class="field-label field-check"><input type="checkbox" id="ma-recovery" /> Client's own email is a recovery option</label>
+      <label class="field-label">Status
+        <select id="ma-status"><option value="active">Active</option><option value="needs_signin">Needs sign-in</option><option value="paused">Paused</option></select>
+      </label>
+      <label class="field-label">Taken on<input type="date" id="ma-taken" /></label>
+      <label class="field-label">Notes<input type="text" id="ma-notes" /></label>
+      <p class="modal-sub" id="ma-error" hidden></p>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="ma-cancel">Cancel</button>
+        <button class="btn btn-primary" id="ma-save">Save</button>
       </div>
     </div>
   </div>

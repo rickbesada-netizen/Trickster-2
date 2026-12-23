@@ -758,6 +758,50 @@ class CloudSync:
         }).execute()
         return code
 
+    # ---- Managed accounts: track the client accounts you run (shared with Trickster 3) ----
+    _MANAGED_FIELDS = ("client", "platform", "profile_ref", "twofa", "recovery_email_client", "status", "notes", "taken_on")
+
+    def _clean_managed(self, fields: dict) -> dict:
+        out = {}
+        for key in self._MANAGED_FIELDS:
+            if key not in fields:
+                continue
+            value = fields[key]
+            if key == "recovery_email_client":
+                out[key] = bool(value)
+            elif key == "taken_on":
+                out[key] = (str(value).strip() or None)
+            else:
+                out[key] = str(value or "").strip()[:400]
+        return out
+
+    def list_managed_accounts(self):
+        if not self.is_signed_in():
+            raise RuntimeError("Not signed in")
+        client = self._get_client()
+        return client.table("managed_accounts").select("*").eq("org_id", self.org_id).order("client").order("platform").execute().data or []
+
+    def add_managed_account(self, fields: dict):
+        if not self.is_signed_in():
+            raise RuntimeError("Not signed in")
+        row = {"org_id": self.org_id}
+        row.update(self._clean_managed(fields))
+        client = self._get_client()
+        result = client.table("managed_accounts").insert(row).execute()
+        return (result.data or [{}])[0]
+
+    def update_managed_account(self, account_id: str, fields: dict):
+        if not self.is_signed_in():
+            raise RuntimeError("Not signed in")
+        client = self._get_client()
+        client.table("managed_accounts").update(self._clean_managed(fields)).eq("id", account_id).execute()
+
+    def delete_managed_account(self, account_id: str):
+        if not self.is_signed_in():
+            raise RuntimeError("Not signed in")
+        client = self._get_client()
+        client.table("managed_accounts").delete().eq("id", account_id).execute()
+
     def redeem_invite(self, code: str):
         """Joins the org an invite code belongs to, replacing whatever org
         the caller was previously in (see redeem_invite() in
