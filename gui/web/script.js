@@ -2500,12 +2500,14 @@ async function loadTasks() {
     }
 
     // buttons
+    const opener = t.url && (t.type === 'open_url' || t.type === 'site_test');
     const btns = [];
-    if (t.status === 'pending' || t.status === 'ready') btns.push(`<button class="btn btn-primary btn-small" data-task-start="${t.id}">▶ Start</button>`);
-    if (t.status === 'completed' || t.status === 'cancelled') btns.push(`<button class="btn btn-primary btn-small" data-task-start="${t.id}">Start again</button>`);
+    if (t.status === 'pending' || t.status === 'ready') btns.push(`<button class="btn btn-primary btn-small" data-task-start="${t.id}">${opener ? '▶ Start &amp; open' : '▶ Start'}</button>`);
+    if (t.status === 'completed' || t.status === 'cancelled') btns.push(`<button class="btn btn-primary btn-small" data-task-start="${t.id}">${opener ? 'Start &amp; open again' : 'Start again'}</button>`);
+    if (running && opener) btns.push(`<button class="btn btn-primary btn-small" data-task-open="${t.id}">▶ Open profiles now</button>`);
     if (running) btns.push(`<button class="btn btn-ghost btn-small" data-task-pause="${t.id}">Pause</button>`);
-    if (paused) btns.push(`<button class="btn btn-primary btn-small" data-task-resume="${t.id}">Resume</button>`);
-    if (t.url && (t.type === 'open_url' || t.type === 'site_test')) btns.push(`<button class="btn btn-ghost btn-small" data-task-open="${t.id}">Open URL</button>`);
+    if (paused) btns.push(`<button class="btn btn-primary btn-small" data-task-resume="${t.id}">${opener ? 'Resume &amp; open' : 'Resume'}</button>`);
+    if (opener && !running) btns.push(`<button class="btn btn-ghost btn-small" data-task-open="${t.id}">Open profiles</button>`);
     if (t.url) btns.push(`<button class="btn btn-ghost btn-small" data-task-check="${t.id}">Check</button>`);
     btns.push(`<button class="btn btn-ghost btn-small" data-task-edit="${t.id}">Edit</button>`);
     btns.push(`<button class="btn btn-ghost btn-small" data-task-dup="${t.id}">Duplicate</button>`);
@@ -2547,6 +2549,21 @@ function appConfirm(text, okLabel, opts) {
 }
 function appNotice(text) { return appConfirm(text, 'OK', { noCancel: true }); }
 
+async function taskById(id) {
+  const r = await window.pywebview.api.cloud_tasks();
+  return (r.tasks || []).find(x => x.id === id);
+}
+function isOpener(t) { return !!(t && t.url && (t.type === 'open_url' || t.type === 'site_test')); }
+// Confirm, then open the task's profiles at its URL, then report the result in-app.
+async function openTaskProfiles(id) {
+  const t = await taskById(id);
+  const n = t ? t.profile_names.length : 0;
+  if (!(await appConfirm(`Open ${n} profile(s) at:\n${t ? t.url : ''}\n\nThis opens the profiles now — nothing is automated.`, 'Open now'))) { await loadTasks(); return; }
+  const res = await window.pywebview.api.cloud_task_open(id);
+  await loadTasks();
+  if (res && res.message) await appNotice(res.message);
+}
+
 document.getElementById('nav-tasks').addEventListener('click', async (e) => { e.preventDefault(); tasksModal.hidden = false; await loadTasks(); });
 document.getElementById('tasks-close').addEventListener('click', () => { tasksModal.hidden = true; });
 tasksModal.addEventListener('click', (e) => { if (e.target === tasksModal) tasksModal.hidden = true; });
@@ -2570,22 +2587,26 @@ tasksList.addEventListener('click', async (e) => {
   const get = a => e.target.closest(`[data-task-${a}]`);
   const edit = get('edit'); if (edit) { const r = await window.pywebview.api.cloud_tasks(); openTaskEdit((r.tasks || []).find(t => t.id === edit.getAttribute('data-task-edit'))); return; }
   const open = get('open');
-  if (open) {
-    const id = open.getAttribute('data-task-open');
-    const r = await window.pywebview.api.cloud_tasks();
-    const t = (r.tasks || []).find(x => x.id === id);
-    const n = t ? t.profile_names.length : 0;
-    if (!(await appConfirm(`Open ${n} profile(s) at:\n${t ? t.url : ''}\n\nThis opens the profiles now — nothing is automated.`, 'Open now'))) return;
-    const res = await window.pywebview.api.cloud_task_open(id);
-    await loadTasks();
-    if (res && res.message) await appNotice(res.message);
+  if (open) { await openTaskProfiles(open.getAttribute('data-task-open')); return; }
+  const check = get('check'); if (check) { const res = await window.pywebview.api.cloud_task_check(check.getAttribute('data-task-check')); if (res && res.message) await appNotice(res.message); await loadTasks(); return; }
+  const dup = get('dup'); if (dup) { await window.pywebview.api.cloud_task_duplicate(dup.getAttribute('data-task-dup')); await loadTasks(); return; }
+  const start = get('start');
+  if (start) {
+    const id = start.getAttribute('data-task-start');
+    await window.pywebview.api.cloud_task_start(id);   // mark running
+    const t = await taskById(id);
+    if (isOpener(t)) await openTaskProfiles(id); else await loadTasks();
     return;
   }
-  const check = get('check'); if (check) { const res = await window.pywebview.api.cloud_task_check(check.getAttribute('data-task-check')); if (!res.ok && res.message) alert(res.message); await loadTasks(); return; }
-  const dup = get('dup'); if (dup) { await window.pywebview.api.cloud_task_duplicate(dup.getAttribute('data-task-dup')); await loadTasks(); return; }
-  const start = get('start'); if (start) { await window.pywebview.api.cloud_task_start(start.getAttribute('data-task-start')); await loadTasks(); return; }
   const pause = get('pause'); if (pause) { await window.pywebview.api.cloud_task_pause(pause.getAttribute('data-task-pause')); await loadTasks(); return; }
-  const resume = get('resume'); if (resume) { await window.pywebview.api.cloud_task_resume(resume.getAttribute('data-task-resume')); await loadTasks(); return; }
+  const resume = get('resume');
+  if (resume) {
+    const id = resume.getAttribute('data-task-resume');
+    await window.pywebview.api.cloud_task_resume(id);
+    const t = await taskById(id);
+    if (isOpener(t)) await openTaskProfiles(id); else await loadTasks();
+    return;
+  }
   const comp = get('complete'); if (comp) { await window.pywebview.api.cloud_task_status(comp.getAttribute('data-task-complete'), 'completed'); await loadTasks(); return; }
   const canc = get('cancel'); if (canc) { await window.pywebview.api.cloud_task_status(canc.getAttribute('data-task-cancel'), 'cancelled'); await loadTasks(); return; }
   const del = get('del');
