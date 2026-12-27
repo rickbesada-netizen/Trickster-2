@@ -7,3 +7,4 @@ Pillow>=10.0.0
 tzdata>=2025.1
 cryptography>=42
 httpx>=0.27
+certifi>=2024.2.2

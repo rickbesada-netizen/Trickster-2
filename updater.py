@@ -18,7 +18,23 @@ import sys
 import time
 import tempfile
 import threading
+import ssl
 import urllib.request
+
+
+def _ssl_context():
+    """Build an SSL context that can actually verify GitHub's certificate.
+    In the packaged app Python can't find a system CA store, which caused
+    'CERTIFICATE_VERIFY_FAILED: unable to get local issuer certificate'.
+    certifi ships a CA bundle that PyInstaller bundles alongside the exe."""
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:  # noqa: BLE001
+        return ssl.create_default_context()
+
+
+_SSL = _ssl_context()
 from pathlib import Path
 
 REPO = "rickbesada-netizen/Trickster-2"
@@ -35,7 +51,7 @@ def local_build(resource_dir):
 def _json(url, timeout=15):
     import json
     req = urllib.request.Request(url, headers={"User-Agent": "Trickster", "Accept": "application/vnd.github+json"})
-    return json.loads(urllib.request.urlopen(req, timeout=timeout).read().decode())
+    return json.loads(urllib.request.urlopen(req, timeout=timeout, context=_SSL).read().decode())
 
 
 def _attempt_file():
@@ -219,7 +235,7 @@ def install(url, installed_exe, log=print):
     helper = None
     try:
         with urllib.request.urlopen(
-            urllib.request.Request(url, headers={"User-Agent": "Trickster"}), timeout=60
+            urllib.request.Request(url, headers={"User-Agent": "Trickster"}), timeout=60, context=_SSL
         ) as response, open(path, "wb") as out:
             shutil.copyfileobj(response, out)
         with open(path, "rb") as downloaded:
