@@ -1,4 +1,16 @@
 const CLIENT_APP_NAMES = { tiktok: 'TikTok', instagram: 'Instagram', facebook: 'Facebook', youtube: 'YouTube' };
+
+// "Last opened" cell: epoch seconds -> friendly local date/time, or "Never".
+function fmtLastOpened(ts) {
+  if (!ts) return '<span class="never">Never opened</span>';
+  const d = new Date(ts * 1000);
+  const now = new Date();
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (d.toDateString() === now.toDateString()) return 'Today, ' + time;
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return 'Yesterday, ' + time;
+  return d.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ', ' + time;
+}
 const tbody = document.getElementById('profile-tbody');
 const emptyState = document.getElementById('empty-state');
 const tableWrap = document.querySelector('.profile-table');
@@ -125,6 +137,7 @@ function renderRows(profiles) {
           ${p.proxy_configured ? 'Configured' : 'No proxy'}
         </button>
       </td>
+      <td class="cell-detail">${fmtLastOpened(p.last_opened)}</td>
       <td>
         <div class="row-actions">
           ${p.is_open

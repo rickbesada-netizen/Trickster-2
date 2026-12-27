@@ -990,3 +990,5 @@ body {
   gap: 6px;
   margin-top: 10px;
 }
+
+.cell-detail .never, .never { color: var(--muted, #888); font-style: italic; }

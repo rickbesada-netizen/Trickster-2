@@ -568,6 +568,7 @@ class Api:
                     "phone_pretty": trickline_link.pretty_number((data.get("phone_number") or "").strip()),
                     "google": self._google_status(data.get("profile_id", path.stem), path, data),
                     "home_elsewhere": self._home_elsewhere(data),
+                    "last_opened": data.get("last_opened"),
                 })
             except (json.JSONDecodeError, KeyError):
                 continue
@@ -1119,7 +1120,17 @@ class Api:
             return {"ok": False, "message": f"Couldn't launch {filename}: {e}"}
         if entry.get("already"):
             return {"ok": True, "message": f"{filename} is already open"}
+        self._mark_opened(profile_path)
         return {"ok": True, "message": f"Launching {filename}..."}
+
+    def _mark_opened(self, profile_path):
+        """Record the time a profile was last launched, for the profile list."""
+        try:
+            d = json.loads(profile_path.read_text())
+            d["last_opened"] = time.time()
+            profile_path.write_text(json.dumps(d, indent=2))
+        except Exception:  # noqa: BLE001
+            pass
 
     def open_profiles(self, text):
         """The "Open by NO." box and the "Open selected" button: takes
@@ -1143,6 +1154,8 @@ class Api:
             except Exception as e:
                 failed.append(f"{path.stem}: {e}")
                 continue
+            if not entry.get("already"):
+                self._mark_opened(path)
             (already if entry.get("already") else opened).append(path.name)
         bits = []
         if opened:
