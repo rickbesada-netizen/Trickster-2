@@ -2485,7 +2485,7 @@ async function loadTasks() {
         <div class="task-assigns">` + assigns.map(a => `
           <label class="task-assign${a.missing ? ' task-assign-missing' : ''}">
             <input type="checkbox" data-task-tick="${t.id}" data-task-pid="${escapeHtml(a.id)}" ${a.done ? 'checked' : ''} ${a.missing ? 'disabled' : ''}/>
-            <span>${escapeHtml(a.label)}${a.missing ? ' (not on this computer)' : ''}</span>
+            <span>${escapeHtml(a.label)}${a.missing ? ' (profile not found)' : ''}</span>
           </label>`).join('') + `</div>`;
     } else {
       checklist = `<div class="modal-sub">No profiles assigned. Edit the task to add some.</div>`;
@@ -2522,7 +2522,7 @@ async function loadTasks() {
       ${t.description ? `<div class="task-desc">${escapeHtml(t.description)}</div>` : ''}
       ${workflow}
       ${checklist}
-      ${t.missing && t.missing.length ? `<div class="modal-sub" style="color:var(--warn,#e0a800)">${t.missing.length} assigned profile(s) not on this computer</div>` : ''}
+      ${t.missing && t.missing.length ? `<div class="modal-sub" style="color:var(--warn,#e0a800)">${t.missing.length} assigned profile(s) not found in your profile list</div>` : ''}
       ${when ? `<div class="modal-sub">Last activity: ${escapeHtml(when)}</div>` : ''}
       <div class="task-card-actions">${btns.join('')}</div>
     </div>`;

@@ -2403,27 +2403,7 @@ class Api:
         profs = self.list_profiles()
         by_number = {str(p["number"]): p["id"] for p in profs}
         ids = {p["id"] for p in profs}
-        out = []
-        for raw in (entries or []):
-            tok = str(raw).strip()
-            if not tok:
-                continue
-            m = re.match(r"^(\d+)\s*-\s*(\d+)$", tok)
-            if m:
-                a, b = int(m.group(1)), int(m.group(2))
-                for n in range(min(a, b), max(a, b) + 1):
-                    if str(n) in by_number:
-                        out.append(by_number[str(n)])
-            elif tok.isdigit() and tok in by_number:
-                out.append(by_number[tok])
-            elif tok in ids:
-                out.append(tok)
-        seen, deduped = set(), []
-        for pid in out:
-            if pid not in seen:
-                seen.add(pid)
-                deduped.append(pid)
-        return deduped
+        return self._heal_profiles(entries, by_number, ids)
 
     def _task_labels(self):
         return {p["id"]: ("Profile " + str(p["number"])) for p in self.list_profiles()}
@@ -2443,10 +2423,74 @@ class Api:
                 "next_due": nd.strftime("%Y-%m-%d %H:%M") if nd else "",
                 "due_now": tasks_store.is_due(t)}
 
+    def _heal_profiles(self, entries, by_number, ids):
+        """Resolve a profiles list (profile IDs, plain numbers '5', or ranges
+        '1-10') into real profile IDs using prebuilt maps. Lets older tasks
+        that stored bare numbers find their profiles again."""
+        out = []
+        for raw in (entries or []):
+            tok = str(raw).strip()
+            if not tok:
+                continue
+            m = re.match(r"^(\d+)\s*-\s*(\d+)$", tok)
+            if m:
+                a, b = int(m.group(1)), int(m.group(2))
+                out += [by_number[str(n)] for n in range(min(a, b), max(a, b) + 1) if str(n) in by_number]
+            elif tok in ids:
+                out.append(tok)
+            elif tok.isdigit():
+                if tok in by_number:
+                    out.append(by_number[tok])
+                # a number with no matching profile is dropped
+            else:
+                out.append(tok)  # keep unknown ID so a deleted profile still shows as missing
+        seen, deduped = set(), []
+        for pid in out:
+            if pid not in seen:
+                seen.add(pid)
+                deduped.append(pid)
+        return deduped
+
+    def _profiles_need_heal(self, entries, by_number):
+        """True only when the list has number/range tokens AND every one of them
+        resolves to a profile on this computer. Guards against rewriting a task
+        on a machine that is missing those profiles (which would wipe it)."""
+        has_num = False
+        for raw in (entries or []):
+            tok = str(raw).strip()
+            if not tok:
+                continue
+            m = re.match(r"^(\d+)\s*-\s*(\d+)$", tok)
+            if m:
+                has_num = True
+                a, b = int(m.group(1)), int(m.group(2))
+                if any(str(n) not in by_number for n in range(min(a, b), max(a, b) + 1)):
+                    return False
+            elif tok.isdigit():
+                has_num = True
+                if tok not in by_number:
+                    return False
+        return has_num
+
     def cloud_tasks(self):
         try:
-            labels = self._task_labels()
-            rows = [self._task_view(t, labels) for t in tasks_store.load_tasks()]
+            profs = self.list_profiles()
+            labels = {p["id"]: ("Profile " + str(p["number"])) for p in profs}
+            by_number = {str(p["number"]): p["id"] for p in profs}
+            ids = {p["id"] for p in profs}
+            tasks = tasks_store.load_tasks()
+            changed = False
+            for t in tasks:
+                if not self._profiles_need_heal(t.get("profiles", []), by_number):
+                    continue
+                healed = self._heal_profiles(t.get("profiles", []), by_number, ids)
+                if healed != t.get("profiles", []):
+                    t["profiles"] = healed
+                    t["done"] = [d for d in t.get("done", []) if d in healed]
+                    changed = True
+            if changed:
+                tasks_store.save_tasks(tasks)
+            rows = [self._task_view(t, labels) for t in tasks]
             rows.sort(key=lambda t: (0 if t["due_now"] else 1,
                                      {"high": 0, "normal": 1, "low": 2}.get(t["priority"], 1), -t["created_at"]))
             return {"ok": True, "tasks": rows, "groups": sorted({t["group"] for t in rows if t.get("group")})}
