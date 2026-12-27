@@ -2470,24 +2470,61 @@ async function loadTasks() {
   if (!rows.length) { tasksList.innerHTML = `<p class="modal-sub">${result.tasks.length ? 'No tasks match this filter.' : 'No tasks yet. Create one to get started.'}</p>`; return; }
   tasksList.innerHTML = rows.map(t => {
     const meta = [TASK_TYPES[t.type] || t.type, TASK_PRIOS[t.priority] + ' priority',
-      t.profile_names.length ? t.profile_names.length + ' profile' + (t.profile_names.length === 1 ? '' : 's') : 'no profiles',
-      escapeHtml(t.url || ''), (t.schedule && t.schedule.mode !== 'none') ? (SCHED_MODES[t.schedule.mode] + (t.next_due ? ' · next ' + t.next_due : '')) : '',
+      (t.schedule && t.schedule.mode !== 'none') ? (SCHED_MODES[t.schedule.mode] + (t.next_due ? ' · next ' + t.next_due : '')) : '',
       escapeHtml(t.last_result || '')].filter(Boolean).join(' · ');
     const when = t.last_activity ? new Date(t.last_activity).toLocaleString() : '';
+    const prog = t.progress || { done: 0, total: (t.profile_names || []).length };
+    const assigns = t.assignments || [];
+    const running = t.status === 'running';
+    const paused = t.status === 'paused';
+
+    // assignment checklist
+    let checklist = '';
+    if (assigns.length) {
+      checklist = `<div class="task-progress">${prog.done} of ${prog.total} assignments done</div>
+        <div class="task-assigns">` + assigns.map(a => `
+          <label class="task-assign${a.missing ? ' task-assign-missing' : ''}">
+            <input type="checkbox" data-task-tick="${t.id}" data-task-pid="${escapeHtml(a.id)}" ${a.done ? 'checked' : ''} ${a.missing ? 'disabled' : ''}/>
+            <span>${escapeHtml(a.label)}${a.missing ? ' (not on this computer)' : ''}</span>
+          </label>`).join('') + `</div>`;
+    } else {
+      checklist = `<div class="modal-sub">No profiles assigned. Edit the task to add some.</div>`;
+    }
+
+    // reminder tasks: manual workflow note
+    let workflow = '';
+    if (t.type === 'reminder') {
+      workflow = `<div class="task-workflow"><b>Manual steps:</b> open ${t.url ? `<span class="task-url">${escapeHtml(t.url)}</span>` : 'your site'} yourself, sign in, do the task, then tick each profile above as you finish. Trickster won't sign in or verify for you.</div>`;
+    } else if (t.url) {
+      workflow = `<div class="task-workflow"><span class="task-url">${escapeHtml(t.url)}</span></div>`;
+    }
+
+    // buttons
     const btns = [];
-    if (t.url && (t.type === 'open_url' || t.type === 'site_test')) btns.push(`<button class="btn btn-primary btn-small" data-task-open="${t.id}">Open URL</button>`);
+    if (t.status === 'pending' || t.status === 'ready') btns.push(`<button class="btn btn-primary btn-small" data-task-start="${t.id}">▶ Start</button>`);
+    if (t.status === 'completed' || t.status === 'cancelled') btns.push(`<button class="btn btn-primary btn-small" data-task-start="${t.id}">Start again</button>`);
+    if (running) btns.push(`<button class="btn btn-ghost btn-small" data-task-pause="${t.id}">Pause</button>`);
+    if (paused) btns.push(`<button class="btn btn-primary btn-small" data-task-resume="${t.id}">Resume</button>`);
+    if (t.url && (t.type === 'open_url' || t.type === 'site_test')) btns.push(`<button class="btn btn-ghost btn-small" data-task-open="${t.id}">Open URL</button>`);
     if (t.url) btns.push(`<button class="btn btn-ghost btn-small" data-task-check="${t.id}">Check</button>`);
     btns.push(`<button class="btn btn-ghost btn-small" data-task-edit="${t.id}">Edit</button>`);
     btns.push(`<button class="btn btn-ghost btn-small" data-task-dup="${t.id}">Duplicate</button>`);
     if (t.status !== 'completed') btns.push(`<button class="btn btn-ghost btn-small" data-task-complete="${t.id}">Complete</button>`);
     if (t.status !== 'cancelled' && t.status !== 'completed') btns.push(`<button class="btn btn-ghost btn-small" data-task-cancel="${t.id}">Cancel</button>`);
     btns.push(`<button class="btn btn-ghost btn-small" data-task-del="${t.id}" data-task-name="${escapeHtml(t.name)}">Delete</button>`);
-    return `<div class="team-member-row${t.due_now ? ' signin-warn' : ''}">
-      <div style="flex:1;min-width:0"><strong>${t.due_now ? '⏰ ' : ''}${escapeHtml(t.name)}</strong> <span class="task-pill task-${t.status}">${TASK_STATES[t.status] || t.status}</span>
-        <div class="modal-sub">${meta}</div>
-        ${t.missing && t.missing.length ? `<div class="modal-sub" style="color:var(--warn,#e0a800)">${t.missing.length} assigned profile(s) not on this computer</div>` : ''}
-        ${when ? `<div class="modal-sub">Last activity: ${escapeHtml(when)}</div>` : ''}</div>
-      <div style="display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end">${btns.join('')}</div>
+
+    return `<div class="task-card${t.due_now ? ' task-due' : ''}">
+      <div class="task-card-head">
+        <strong>${t.due_now ? '⏰ ' : ''}${escapeHtml(t.name)}</strong>
+        <span class="task-pill task-${t.status}">${TASK_STATES[t.status] || t.status}</span>
+      </div>
+      <div class="modal-sub task-meta">${meta}</div>
+      ${t.description ? `<div class="task-desc">${escapeHtml(t.description)}</div>` : ''}
+      ${workflow}
+      ${checklist}
+      ${t.missing && t.missing.length ? `<div class="modal-sub" style="color:var(--warn,#e0a800)">${t.missing.length} assigned profile(s) not on this computer</div>` : ''}
+      ${when ? `<div class="modal-sub">Last activity: ${escapeHtml(when)}</div>` : ''}
+      <div class="task-card-actions">${btns.join('')}</div>
     </div>`;
   }).join('');
 }
@@ -2503,6 +2540,14 @@ document.getElementById('tk-cancel').addEventListener('click', () => { taskEditM
 
 tasksFilters.addEventListener('click', (e) => { const b = e.target.closest('[data-task-filter]'); if (b) { taskFilter = b.getAttribute('data-task-filter'); loadTasks(); } });
 
+// per-assignment checklist ticks
+tasksList.addEventListener('change', async (e) => {
+  const tick = e.target.closest('[data-task-tick]');
+  if (!tick) return;
+  await window.pywebview.api.cloud_task_assignment(tick.getAttribute('data-task-tick'), tick.getAttribute('data-task-pid'), tick.checked);
+  await loadTasks();
+});
+
 tasksList.addEventListener('click', async (e) => {
   const get = a => e.target.closest(`[data-task-${a}]`);
   const edit = get('edit'); if (edit) { const r = await window.pywebview.api.cloud_tasks(); openTaskEdit((r.tasks || []).find(t => t.id === edit.getAttribute('data-task-edit'))); return; }
@@ -2516,6 +2561,9 @@ tasksList.addEventListener('click', async (e) => {
   }
   const check = get('check'); if (check) { const res = await window.pywebview.api.cloud_task_check(check.getAttribute('data-task-check')); if (!res.ok && res.message) alert(res.message); await loadTasks(); return; }
   const dup = get('dup'); if (dup) { await window.pywebview.api.cloud_task_duplicate(dup.getAttribute('data-task-dup')); await loadTasks(); return; }
+  const start = get('start'); if (start) { await window.pywebview.api.cloud_task_start(start.getAttribute('data-task-start')); await loadTasks(); return; }
+  const pause = get('pause'); if (pause) { await window.pywebview.api.cloud_task_pause(pause.getAttribute('data-task-pause')); await loadTasks(); return; }
+  const resume = get('resume'); if (resume) { await window.pywebview.api.cloud_task_resume(resume.getAttribute('data-task-resume')); await loadTasks(); return; }
   const comp = get('complete'); if (comp) { await window.pywebview.api.cloud_task_status(comp.getAttribute('data-task-complete'), 'completed'); await loadTasks(); return; }
   const canc = get('cancel'); if (canc) { await window.pywebview.api.cloud_task_status(canc.getAttribute('data-task-cancel'), 'cancelled'); await loadTasks(); return; }
   const del = get('del');

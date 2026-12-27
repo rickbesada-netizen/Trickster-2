@@ -39,3 +39,63 @@ class TaskStoreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TaskRunStateTests(unittest.TestCase):
+    """Run/pause/resume transitions, per-assignment checklist, cancellation,
+    persistence of progress."""
+
+    def setUp(self):
+        T.configure(Path(tempfile.mkdtemp()))
+
+    def _task(self, **kw):
+        base = {"name": "Job", "profiles": ["p1", "p2", "p3"]}
+        base.update(kw)
+        return T.validate_task(base)
+
+    def test_validate_keeps_done_and_paused(self):
+        t = T.validate_task({"name": "x", "status": "paused", "done": ["p1"], "profiles": ["p1"]})
+        self.assertEqual(t["status"], "paused")
+        self.assertEqual(t["done"], ["p1"])
+
+    def test_start_sets_running(self):
+        t = self._task()
+        T.start(t)
+        self.assertEqual(t["status"], "running")
+
+    def test_restart_clears_progress(self):
+        t = self._task(status="completed", done=["p1", "p2", "p3"])
+        T.start(t)
+        self.assertEqual(t["status"], "running")
+        self.assertEqual(t["done"], [])
+
+    def test_assignment_tracking_and_progress(self):
+        t = self._task()
+        self.assertEqual(T.progress(t), (0, 3))
+        T.set_assignment(t, "p2", True)
+        T.set_assignment(t, "p1", True)
+        self.assertEqual(t["done"], ["p1", "p2"])
+        self.assertEqual(T.progress(t), (2, 3))
+        T.set_assignment(t, "p2", False)
+        self.assertEqual(t["done"], ["p1"])
+
+    def test_assignment_ignores_unknown_profile(self):
+        t = self._task()
+        T.set_assignment(t, "ghost", True)
+        self.assertEqual(t["done"], [])
+
+    def test_cancellation(self):
+        t = self._task(schedule={"mode": "daily", "time": "09:00"})
+        t["status"] = "cancelled"
+        self.assertFalse(T.is_due(t))
+
+    def test_persistence_of_progress_and_status(self):
+        t = self._task()
+        T.start(t)
+        T.set_assignment(t, "p1", True)
+        T.set_assignment(t, "p3", True)
+        T.save_tasks([t])
+        loaded = T.load_tasks()
+        self.assertEqual(loaded[0]["status"], "running")
+        self.assertEqual(loaded[0]["done"], ["p1", "p3"])
+        self.assertEqual(T.progress(loaded[0]), (2, 3))

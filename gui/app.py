@@ -2425,18 +2425,28 @@ class Api:
                 deduped.append(pid)
         return deduped
 
-    def _task_view(self, t, names):
+    def _task_labels(self):
+        return {p["id"]: ("Profile " + str(p["number"])) for p in self.list_profiles()}
+
+    def _task_view(self, t, labels):
         nd = tasks_store.next_due(t)
+        profs = t.get("profiles", [])
+        done = set(t.get("done", []))
+        assignments = [{"id": pid, "label": labels.get(pid, pid),
+                        "done": pid in done, "missing": pid not in labels} for pid in profs]
+        done_n = sum(1 for pid in profs if pid in done)
         return {**t,
-                "profile_names": [names.get(pid, pid) for pid in t.get("profiles", [])],
-                "missing": [pid for pid in t.get("profiles", []) if pid not in names],
+                "profile_names": [labels.get(pid, pid) for pid in profs],
+                "missing": [pid for pid in profs if pid not in labels],
+                "assignments": assignments,
+                "progress": {"done": done_n, "total": len(profs)},
                 "next_due": nd.strftime("%Y-%m-%d %H:%M") if nd else "",
                 "due_now": tasks_store.is_due(t)}
 
     def cloud_tasks(self):
         try:
-            names, _ = self._task_profile_maps()
-            rows = [self._task_view(t, names) for t in tasks_store.load_tasks()]
+            labels = self._task_labels()
+            rows = [self._task_view(t, labels) for t in tasks_store.load_tasks()]
             rows.sort(key=lambda t: (0 if t["due_now"] else 1,
                                      {"high": 0, "normal": 1, "low": 2}.get(t["priority"], 1), -t["created_at"]))
             return {"ok": True, "tasks": rows, "groups": sorted({t["group"] for t in rows if t.get("group")})}
@@ -2471,6 +2481,7 @@ class Api:
                 clean["id"] = task_id
                 clean["created_at"] = existing.get("created_at", clean["created_at"])
                 clean["history"] = existing.get("history", [])
+                clean["done"] = existing.get("done", clean.get("done", []))
                 self._task_log(clean, "edited")
                 tasks = [clean if t["id"] == task_id else t for t in tasks]
             else:
@@ -2488,7 +2499,8 @@ class Api:
             if not orig:
                 return {"ok": False, "message": "That task no longer exists."}
             copy = tasks_store.validate_task({**orig, "id": "", "name": orig["name"] + " (copy)",
-                                              "status": "pending", "history": [], "last_activity": 0, "last_result": ""})
+                                              "status": "pending", "history": [], "last_activity": 0,
+                                              "last_result": "", "done": []})
             self._task_log(copy, "duplicated")
             tasks.append(copy)
             tasks_store.save_tasks(tasks)
@@ -2508,6 +2520,43 @@ class Api:
             self._task_log(t, f"marked {status}")
             tasks_store.save_tasks(tasks)
             return {"ok": True}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "message": str(e)}
+
+    def cloud_task_start(self, task_id):
+        """Pending/ready/paused → running. Re-starting a completed or
+        cancelled task clears its per-profile progress so you begin fresh."""
+        try:
+            tasks = tasks_store.load_tasks()
+            t = self._find_task(tasks, task_id)
+            if not t:
+                return {"ok": False, "message": "That task no longer exists."}
+            tasks_store.start(t)
+            self._task_log(t, "started")
+            tasks_store.save_tasks(tasks)
+            return {"ok": True}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "message": str(e)}
+
+    def cloud_task_pause(self, task_id):
+        return self.cloud_task_status(task_id, "paused")
+
+    def cloud_task_resume(self, task_id):
+        return self.cloud_task_status(task_id, "running")
+
+    def cloud_task_assignment(self, task_id, profile_id, done):
+        """Tick or untick one assigned profile as done (the per-assignment
+        checklist). Progress is derived from this list and persists."""
+        try:
+            tasks = tasks_store.load_tasks()
+            t = self._find_task(tasks, task_id)
+            if not t:
+                return {"ok": False, "message": "That task no longer exists."}
+            tasks_store.set_assignment(t, profile_id, done)
+            d, total = tasks_store.progress(t)
+            self._task_log(t, f"progress {d}/{total}")
+            tasks_store.save_tasks(tasks)
+            return {"ok": True, "done": d, "total": total}
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "message": str(e)}
 
