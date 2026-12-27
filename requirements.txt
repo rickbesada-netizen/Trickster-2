@@ -5,3 +5,5 @@ supabase>=2.0.0
 pywin32>=306; sys_platform == "win32"
 Pillow>=10.0.0
 tzdata>=2025.1
+cryptography>=42
+httpx>=0.27

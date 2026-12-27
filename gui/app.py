@@ -52,6 +52,7 @@ import android_emulator
 import updater
 import trickline_link
 import tasks_store
+import autosignin
 
 # Same reasoning as launcher.py: bundled resources (the gui/web HTML/CSS/JS)
 # vs. writable/persistent data (profiles/) need different base paths once
@@ -207,6 +208,7 @@ class Api:
                                            devices_fn=lambda: self._agent)
         self._local_api.configure(PROFILES_DIR, launcher.USER_DATA_ROOT)
         tasks_store.configure(WRITABLE_DIR)
+        autosignin.configure(WRITABLE_DIR / "autosignin")
         self._plan = plan_runner.PlanRunner(self._runner, self._profile_files)
         self._fleet = fleet_scheduler.FleetController(WRITABLE_DIR / 'fleet_config.json')
         self._api_cfg_path = WRITABLE_DIR / "api_config.json"
@@ -2591,6 +2593,43 @@ class Api:
             return {"ok": True, "added": added}
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "message": str(e)}
+
+    # ---- Auto Sign-In (first-party session keeper) ----
+    # Keeps you signed in to YOUR OWN sites after one real login. It never logs
+    # in to third-party sites (Google/Instagram/etc.) and stores no passwords.
+    def autosignin_sites(self):
+        return autosignin.api.sites()
+
+    def autosignin_save_site(self, fields):
+        return autosignin.api.save_site(fields)
+
+    def autosignin_delete_site(self, site_id):
+        return autosignin.api.delete_site(site_id)
+
+    def autosignin_export(self):
+        return autosignin.api.export_config()
+
+    def autosignin_import(self, text):
+        return autosignin.api.import_config(text)
+
+    def autosignin_sessions(self, site_id=None):
+        return autosignin.api.session_list(site_id)
+
+    def autosignin_check(self, session_id, site_id=None):
+        return autosignin.api.check(session_id, site_id)
+
+    def autosignin_renew(self, session_id, site_id=None):
+        return autosignin.api.renew(session_id, site_id)
+
+    def autosignin_revoke(self, session_id, site_id=None):
+        return autosignin.api.revoke(session_id, site_id)
+
+    def autosignin_events(self, site_id=None):
+        return autosignin.api.events(site_id)
+
+    def autosignin_login(self, site_id):
+        # Opens the site's own login in the browser and waits for it to finish.
+        return autosignin.api.login(site_id)
 
 
 APP_TITLE = "Trickster - Antidetect application"

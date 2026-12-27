@@ -883,3 +883,11 @@ body {
 .code-chip:hover { background: var(--accent); color: var(--panel); }
 .code-empty { color: var(--muted); }
 .tasks-filters{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}.task-pill{font-size:11px;padding:1px 7px;border-radius:10px;border:1px solid var(--border,#444);opacity:.85}.task-running,.task-ready{border-color:#3fb6a8}.task-completed{border-color:#3fb950}.task-failed{border-color:#f85149}.task-cancelled{opacity:.5}
+
+/* Auto Sign-In status pills */
+.asi-signedin { color:#56d58a; font-weight:600; }
+.asi-needslogin { color:#ff8aa0; font-weight:600; }
+.task-pill.asi-signedin { background:#13432b; color:#56d58a; }
+.task-pill.asi-willrefresh { background:#1d3357; color:#6fb0ff; }
+.task-pill.asi-needslogin { background:#4a2330; color:#ff8aa0; }
+.task-pill.asi-revoked { background:#3a3a3a; color:#bbb; }

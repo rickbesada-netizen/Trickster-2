@@ -2572,3 +2572,144 @@ document.getElementById('task-json-ok').addEventListener('click', async () => {
   const res = await window.pywebview.api.cloud_task_import(document.getElementById('task-json-area').value, document.getElementById('task-json-replace').checked);
   if (res.ok) { taskJsonModal.hidden = true; await loadTasks(); } else { alert(res.message); }
 });
+
+// ---- Auto Sign-In (first-party session keeper) ----
+const asiModal = document.getElementById('autosignin-modal');
+const asiList = document.getElementById('asi-list');
+const asiSiteModal = document.getElementById('asi-site-modal');
+const asiJsonModal = document.getElementById('asi-json-modal');
+let asiEditingId = null;
+
+function asiBadge(label) {
+  const key = (label || '').replace(/\s/g, '');
+  return `<span class="task-pill asi-${key}">${label}</span>`;
+}
+
+async function loadAutoSignin() {
+  const sres = await window.pywebview.api.autosignin_sites();
+  if (!sres.ok) { asiList.innerHTML = `<p class="modal-sub">${escapeHtml(sres.message || 'Could not load.')}</p>`; return; }
+  const all = await window.pywebview.api.autosignin_sessions();
+  const sessions = (all.sessions || []);
+  if (!sres.sites.length) { asiList.innerHTML = '<p class="modal-sub">No sites yet. Click “Add a site” to register one of your own websites.</p>'; return; }
+  asiList.innerHTML = sres.sites.map(site => {
+    const mine = sessions.filter(s => s.site_id === site.id);
+    const cfg = site.configured ? '<span class="asi-signedin">ready</span>' : '<span class="asi-needslogin">needs client ID + endpoints</span>';
+    const sessRows = mine.length ? mine.map(s => `
+      <div class="team-member-row">
+        <div style="flex:1;min-width:0"><strong>${escapeHtml(s.subject || 'session')}</strong> ${asiBadge(s.label)}
+          <div class="modal-sub"><code>${escapeHtml(s.id)}</code></div></div>
+        <div style="display:flex;gap:4px">
+          <button class="btn btn-ghost btn-small" data-asi-renew="${s.id}" data-asi-site="${site.id}">Renew</button>
+          <button class="btn btn-ghost btn-small" data-asi-revoke="${s.id}" data-asi-site="${site.id}">Revoke</button>
+        </div></div>`).join('') : '<div class="modal-sub">No active session yet — click “Log in”.</div>';
+    return `<div class="cloud-panel" style="margin-bottom:12px">
+      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <div><strong>${escapeHtml(site.name)}</strong> <span class="modal-sub">${escapeHtml(site.url)}</span>
+          <div class="modal-sub">Provider: ${escapeHtml(site.provider || '—')} · Config: ${cfg}</div></div>
+        <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:flex-start">
+          <button class="btn btn-primary btn-small" data-asi-login="${site.id}">Log in</button>
+          <button class="btn btn-ghost btn-small" data-asi-edit="${site.id}">Edit</button>
+          <button class="btn btn-ghost btn-small" data-asi-del="${site.id}" data-asi-name="${escapeHtml(site.name)}">Delete</button>
+        </div></div>
+      <div style="margin-top:8px">${sessRows}</div>
+    </div>`;
+  }).join('');
+}
+
+function openAsiSite(site) {
+  site = site || {};
+  asiEditingId = site.id || null;
+  document.getElementById('asi-site-title').textContent = site.id ? 'Edit site' : 'Add a site';
+  document.getElementById('asi-f-name').value = site.name || '';
+  document.getElementById('asi-f-url').value = site.url || '';
+  document.getElementById('asi-f-provider').value = site.provider || '';
+  document.getElementById('asi-f-client').value = site.client_id || '';
+  document.getElementById('asi-f-secret').value = '';
+  document.getElementById('asi-f-auth').value = site.authorize_endpoint || '';
+  document.getElementById('asi-f-token').value = site.token_endpoint || '';
+  document.getElementById('asi-f-userinfo').value = site.userinfo_endpoint || '';
+  document.getElementById('asi-f-revoke').value = site.revoke_endpoint || '';
+  document.getElementById('asi-f-scopes').value = site.scopes || 'openid profile offline_access';
+  document.getElementById('asi-f-atl').value = site.access_token_lifetime || 3600;
+  document.getElementById('asi-f-rtl').value = site.refresh_token_lifetime || 1209600;
+  document.getElementById('asi-f-max').value = site.max_session_seconds || 2592000;
+  document.getElementById('asi-site-error').hidden = true;
+  asiSiteModal.hidden = false;
+}
+
+document.getElementById('nav-autosignin').addEventListener('click', async (e) => { e.preventDefault(); asiModal.hidden = false; await loadAutoSignin(); });
+document.getElementById('autosignin-close').addEventListener('click', () => { asiModal.hidden = true; });
+asiModal.addEventListener('click', (e) => { if (e.target === asiModal) asiModal.hidden = true; });
+document.getElementById('asi-add').addEventListener('click', () => openAsiSite(null));
+document.getElementById('asi-site-cancel').addEventListener('click', () => { asiSiteModal.hidden = true; });
+
+document.getElementById('asi-site-save').addEventListener('click', async () => {
+  const fields = {
+    id: asiEditingId || undefined,
+    name: document.getElementById('asi-f-name').value,
+    url: document.getElementById('asi-f-url').value,
+    provider: document.getElementById('asi-f-provider').value,
+    client_id: document.getElementById('asi-f-client').value,
+    authorize_endpoint: document.getElementById('asi-f-auth').value,
+    token_endpoint: document.getElementById('asi-f-token').value,
+    userinfo_endpoint: document.getElementById('asi-f-userinfo').value,
+    revoke_endpoint: document.getElementById('asi-f-revoke').value,
+    scopes: document.getElementById('asi-f-scopes').value,
+    access_token_lifetime: +document.getElementById('asi-f-atl').value || 3600,
+    refresh_token_lifetime: +document.getElementById('asi-f-rtl').value || 1209600,
+    max_session_seconds: +document.getElementById('asi-f-max').value || 2592000,
+  };
+  const secret = document.getElementById('asi-f-secret').value;
+  if (secret) fields.client_secret = secret;
+  const r = await window.pywebview.api.autosignin_save_site(fields);
+  if (r.ok) { asiSiteModal.hidden = false; asiSiteModal.hidden = true; await loadAutoSignin(); }
+  else { const err = document.getElementById('asi-site-error'); err.textContent = r.message; err.hidden = false; }
+});
+
+asiList.addEventListener('click', async (e) => {
+  const login = e.target.closest('[data-asi-login]');
+  if (login) {
+    const btn = login; btn.disabled = true; btn.textContent = 'Opening browser…';
+    const r = await window.pywebview.api.autosignin_login(btn.getAttribute('data-asi-login'));
+    btn.disabled = false; btn.textContent = 'Log in';
+    if (!r.ok) alert(r.message || 'Login did not complete.');
+    await loadAutoSignin();
+    return;
+  }
+  const edit = e.target.closest('[data-asi-edit]');
+  if (edit) { const r = await window.pywebview.api.autosignin_sites(); openAsiSite((r.sites || []).find(s => s.id === edit.getAttribute('data-asi-edit'))); return; }
+  const del = e.target.closest('[data-asi-del]');
+  if (del) {
+    if (!confirm(`Remove ${del.getAttribute('data-asi-name')}? This forgets its saved sessions here (your account itself is untouched).`)) return;
+    await window.pywebview.api.autosignin_delete_site(del.getAttribute('data-asi-del')); await loadAutoSignin(); return;
+  }
+  const renew = e.target.closest('[data-asi-renew]');
+  if (renew) { await window.pywebview.api.autosignin_renew(renew.getAttribute('data-asi-renew'), renew.getAttribute('data-asi-site')); await loadAutoSignin(); return; }
+  const revoke = e.target.closest('[data-asi-revoke]');
+  if (revoke) { await window.pywebview.api.autosignin_revoke(revoke.getAttribute('data-asi-revoke'), revoke.getAttribute('data-asi-site')); await loadAutoSignin(); return; }
+});
+
+document.getElementById('asi-export').addEventListener('click', async () => {
+  const r = await window.pywebview.api.autosignin_export();
+  if (!r.ok) { alert(r.message); return; }
+  document.getElementById('asi-json-title').textContent = 'Export (copy this)';
+  document.getElementById('asi-json-area').value = r.json;
+  asiJsonModal.dataset.mode = 'export';
+  asiJsonModal.hidden = false;
+});
+document.getElementById('asi-import').addEventListener('click', () => {
+  document.getElementById('asi-json-title').textContent = 'Import (paste JSON)';
+  document.getElementById('asi-json-area').value = '';
+  asiJsonModal.dataset.mode = 'import';
+  asiJsonModal.hidden = false;
+});
+document.getElementById('asi-json-cancel').addEventListener('click', () => { asiJsonModal.hidden = true; });
+document.getElementById('asi-json-ok').addEventListener('click', async () => {
+  const area = document.getElementById('asi-json-area');
+  if (asiJsonModal.dataset.mode === 'export') {
+    area.select(); if (navigator.clipboard) navigator.clipboard.writeText(area.value);
+    asiJsonModal.hidden = true; return;
+  }
+  const r = await window.pywebview.api.autosignin_import(area.value);
+  if (r.ok) { asiJsonModal.hidden = true; await loadAutoSignin(); } else { alert(r.message); }
+});

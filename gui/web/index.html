@@ -61,6 +61,7 @@
         <a class="nav-item" id="nav-devices" href="#">My Computers</a>
         <a class="nav-item" id="nav-managed" href="#">Managed Accounts</a>
         <a class="nav-item" id="nav-tasks" href="#">Profile Task Manager</a>
+        <a class="nav-item" id="nav-autosignin" href="#">Auto Sign-In</a>
         <a class="nav-item" id="nav-android" href="#">Android Emulator</a>
         <a class="nav-item" id="nav-clients" href="#">Clients</a>
         <a class="nav-item" id="nav-texts" href="#">Texts &amp; Codes</a>
@@ -867,6 +868,60 @@
       <div class="modal-actions">
         <button class="btn btn-ghost" id="task-json-cancel">Cancel</button>
         <button class="btn btn-primary" id="task-json-ok">OK</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Auto Sign-In -->
+  <div class="modal-overlay" id="autosignin-modal" hidden>
+    <div class="modal modal-wide">
+      <h2>Auto Sign-In</h2>
+      <p class="modal-sub">Stay signed in to <b>your own</b> websites after one login — skip the password on later visits. It never logs in to Google, Instagram, TikTok or other third-party sites for you, and stores no passwords.</p>
+      <div class="modal-actions" style="justify-content:flex-start;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-primary btn-small" id="asi-add">Add a site</button>
+        <button class="btn btn-ghost btn-small" id="asi-import">Import JSON</button>
+        <button class="btn btn-ghost btn-small" id="asi-export">Export JSON</button>
+      </div>
+      <div id="asi-list" style="margin-top:12px"></div>
+      <div class="modal-actions"><button class="btn btn-ghost" id="autosignin-close">Close</button></div>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="asi-site-modal" hidden>
+    <div class="modal modal-wide">
+      <h2 id="asi-site-title">Add a site</h2>
+      <p class="modal-sub" id="asi-site-error" hidden style="color:#ff8aa0"></p>
+      <label class="field-label">Name<input id="asi-f-name" placeholder="My Members Portal" /></label>
+      <label class="field-label">Website URL (https)<input id="asi-f-url" placeholder="https://members.example.com" /></label>
+      <label class="field-label">Login provider<input id="asi-f-provider" placeholder="my-oidc / auth0 / keycloak" /></label>
+      <label class="field-label">Client ID<input id="asi-f-client" placeholder="registered OAuth client ID" /></label>
+      <label class="field-label">Client secret (optional, stored encrypted)<input id="asi-f-secret" type="password" placeholder="leave blank to keep existing" /></label>
+      <label class="field-label">Authorize endpoint<input id="asi-f-auth" placeholder="https://auth.example.com/authorize" /></label>
+      <label class="field-label">Token endpoint<input id="asi-f-token" placeholder="https://auth.example.com/oauth/token" /></label>
+      <label class="field-label">Userinfo endpoint (optional)<input id="asi-f-userinfo" placeholder="https://auth.example.com/userinfo" /></label>
+      <label class="field-label">Revoke endpoint (optional)<input id="asi-f-revoke" placeholder="https://auth.example.com/oauth/revoke" /></label>
+      <label class="field-label">Scopes<input id="asi-f-scopes" value="openid profile offline_access" /></label>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <label class="field-label" style="flex:1">Access-token life (sec)<input id="asi-f-atl" type="number" value="3600" /></label>
+        <label class="field-label" style="flex:1">Refresh-token life (sec)<input id="asi-f-rtl" type="number" value="1209600" /></label>
+        <label class="field-label" style="flex:1">Max session (sec)<input id="asi-f-max" type="number" value="2592000" /></label>
+      </div>
+      <p class="modal-sub">Register this redirect URL with your provider: <code>http://127.0.0.1:8731/callback</code></p>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="asi-site-cancel">Cancel</button>
+        <button class="btn btn-primary" id="asi-site-save">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="asi-json-modal" hidden>
+    <div class="modal modal-wide">
+      <h2 id="asi-json-title">Import / Export</h2>
+      <label class="field-label"><input type="checkbox" id="asi-json-nothing" hidden /></label>
+      <textarea id="asi-json-area" rows="12" style="width:100%;font-family:monospace"></textarea>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="asi-json-cancel">Cancel</button>
+        <button class="btn btn-primary" id="asi-json-ok">OK</button>
       </div>
     </div>
   </div>
