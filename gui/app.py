@@ -2395,6 +2395,36 @@ class Api:
             files[pf["id"]] = pf["file"]
         return names, files
 
+    def _resolve_task_profiles(self, entries):
+        """Turn a task's 'profiles' list — which may contain plain numbers
+        ('5'), ranges ('1-10') or profile IDs — into a list of profile IDs,
+        using the current profile list. Lets the JSON refer to profiles the
+        easy way (by number) instead of internal IDs."""
+        profs = self.list_profiles()
+        by_number = {str(p["number"]): p["id"] for p in profs}
+        ids = {p["id"] for p in profs}
+        out = []
+        for raw in (entries or []):
+            tok = str(raw).strip()
+            if not tok:
+                continue
+            m = re.match(r"^(\d+)\s*-\s*(\d+)$", tok)
+            if m:
+                a, b = int(m.group(1)), int(m.group(2))
+                for n in range(min(a, b), max(a, b) + 1):
+                    if str(n) in by_number:
+                        out.append(by_number[str(n)])
+            elif tok.isdigit() and tok in by_number:
+                out.append(by_number[tok])
+            elif tok in ids:
+                out.append(tok)
+        seen, deduped = set(), []
+        for pid in out:
+            if pid not in seen:
+                seen.add(pid)
+                deduped.append(pid)
+        return deduped
+
     def _task_view(self, t, names):
         nd = tasks_store.next_due(t)
         return {**t,
@@ -2580,6 +2610,8 @@ class Api:
             cleaned = [c for c in (tasks_store.validate_task(x) for x in incoming) if c]
             if not cleaned:
                 return {"ok": False, "message": "No readable tasks found."}
+            for c in cleaned:
+                c["profiles"] = self._resolve_task_profiles(c.get("profiles"))
             existing = [] if replace else tasks_store.load_tasks()
             existing_ids = {t["id"] for t in existing}
             added = 0
