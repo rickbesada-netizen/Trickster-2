@@ -925,6 +925,18 @@
     </div>
   </div>
 
+  <!-- In-app confirm / notice (native confirm/alert are unreliable in the app window) -->
+  <div class="modal-overlay" id="confirm-modal" hidden>
+    <div class="modal">
+      <h2 id="confirm-title">Confirm</h2>
+      <p class="modal-sub" id="confirm-text" style="white-space:pre-line"></p>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="confirm-no">Cancel</button>
+        <button class="btn btn-primary" id="confirm-yes">OK</button>
+      </div>
+    </div>
+  </div>
+
   <script src="script.js"></script>
 
 </body>

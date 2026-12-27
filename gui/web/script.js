@@ -2529,6 +2529,24 @@ async function loadTasks() {
   }).join('');
 }
 
+// In-app confirm/notice — native confirm()/alert() are unreliable inside the
+// app window (they can silently return "cancelled"), which stopped Open URL.
+function appConfirm(text, okLabel, opts) {
+  opts = opts || {};
+  return new Promise(resolve => {
+    const m = document.getElementById('confirm-modal');
+    document.getElementById('confirm-text').textContent = text;
+    const yes = document.getElementById('confirm-yes'), no = document.getElementById('confirm-no');
+    yes.textContent = okLabel || 'OK';
+    no.style.display = opts.noCancel ? 'none' : '';
+    m.hidden = false;
+    const done = v => { m.hidden = true; yes.onclick = null; no.onclick = null; resolve(v); };
+    yes.onclick = () => done(true);
+    no.onclick = () => done(false);
+  });
+}
+function appNotice(text) { return appConfirm(text, 'OK', { noCancel: true }); }
+
 document.getElementById('nav-tasks').addEventListener('click', async (e) => { e.preventDefault(); tasksModal.hidden = false; await loadTasks(); });
 document.getElementById('tasks-close').addEventListener('click', () => { tasksModal.hidden = true; });
 tasksModal.addEventListener('click', (e) => { if (e.target === tasksModal) tasksModal.hidden = true; });
@@ -2556,8 +2574,12 @@ tasksList.addEventListener('click', async (e) => {
     const id = open.getAttribute('data-task-open');
     const r = await window.pywebview.api.cloud_tasks();
     const t = (r.tasks || []).find(x => x.id === id);
-    if (!confirm(`Open ${t ? t.profile_names.length : ''} profile(s) at:\n${t ? t.url : ''}\n\nThis opens the profiles now — nothing is automated.`)) return;
-    const res = await window.pywebview.api.cloud_task_open(id); if (!res.ok && res.message) alert(res.message); await loadTasks(); return;
+    const n = t ? t.profile_names.length : 0;
+    if (!(await appConfirm(`Open ${n} profile(s) at:\n${t ? t.url : ''}\n\nThis opens the profiles now — nothing is automated.`, 'Open now'))) return;
+    const res = await window.pywebview.api.cloud_task_open(id);
+    await loadTasks();
+    if (res && res.message) await appNotice(res.message);
+    return;
   }
   const check = get('check'); if (check) { const res = await window.pywebview.api.cloud_task_check(check.getAttribute('data-task-check')); if (!res.ok && res.message) alert(res.message); await loadTasks(); return; }
   const dup = get('dup'); if (dup) { await window.pywebview.api.cloud_task_duplicate(dup.getAttribute('data-task-dup')); await loadTasks(); return; }
