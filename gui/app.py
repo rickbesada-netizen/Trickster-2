@@ -24,7 +24,9 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 import urllib.request
+import urllib.error
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -49,6 +51,7 @@ import extension_policy
 import android_emulator
 import updater
 import trickline_link
+import tasks_store
 
 # Same reasoning as launcher.py: bundled resources (the gui/web HTML/CSS/JS)
 # vs. writable/persistent data (profiles/) need different base paths once
@@ -203,6 +206,7 @@ class Api:
         self._local_api = app_api.LocalApi(self._runner, self._profile_files, self._api_describe, self.bulk_assign_proxies,
                                            devices_fn=lambda: self._agent)
         self._local_api.configure(PROFILES_DIR, launcher.USER_DATA_ROOT)
+        tasks_store.configure(WRITABLE_DIR)
         self._plan = plan_runner.PlanRunner(self._runner, self._profile_files)
         self._fleet = fleet_scheduler.FleetController(WRITABLE_DIR / 'fleet_config.json')
         self._api_cfg_path = WRITABLE_DIR / "api_config.json"
@@ -2377,6 +2381,214 @@ class Api:
         try:
             self.cloud.delete_managed_account(account_id)
             return {"ok": True}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "message": str(e)}
+
+
+    # ---- Profile Task Manager (reminders only; opening a URL is manual + confirmed) ----
+    def _task_profile_maps(self):
+        names, files = {}, {}
+        for pf in self.list_profiles():
+            names[pf["id"]] = pf["id"]
+            files[pf["id"]] = pf["file"]
+        return names, files
+
+    def _task_view(self, t, names):
+        nd = tasks_store.next_due(t)
+        return {**t,
+                "profile_names": [names.get(pid, pid) for pid in t.get("profiles", [])],
+                "missing": [pid for pid in t.get("profiles", []) if pid not in names],
+                "next_due": nd.strftime("%Y-%m-%d %H:%M") if nd else "",
+                "due_now": tasks_store.is_due(t)}
+
+    def cloud_tasks(self):
+        try:
+            names, _ = self._task_profile_maps()
+            rows = [self._task_view(t, names) for t in tasks_store.load_tasks()]
+            rows.sort(key=lambda t: (0 if t["due_now"] else 1,
+                                     {"high": 0, "normal": 1, "low": 2}.get(t["priority"], 1), -t["created_at"]))
+            return {"ok": True, "tasks": rows, "groups": sorted({t["group"] for t in rows if t.get("group")})}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "message": str(e), "tasks": []}
+
+    def _find_task(self, tasks, task_id):
+        for t in tasks:
+            if t["id"] == task_id:
+                return t
+        return None
+
+    def _task_log(self, task, what):
+        task["last_activity"] = int(time.time() * 1000)
+        task.setdefault("history", []).append({"at": task["last_activity"], "what": str(what)[:200]})
+        task["history"] = task["history"][-50:]
+
+    def cloud_task_save(self, fields):
+        try:
+            fields = dict(fields or {})
+            if not str(fields.get("name") or "").strip():
+                return {"ok": False, "message": "Give the task a name."}
+            tasks = tasks_store.load_tasks()
+            task_id = str(fields.get("id") or "").strip()
+            clean = tasks_store.validate_task(fields)
+            if clean is None:
+                return {"ok": False, "message": "Couldn't read that task."}
+            if task_id:
+                existing = self._find_task(tasks, task_id)
+                if not existing:
+                    return {"ok": False, "message": "That task no longer exists."}
+                clean["id"] = task_id
+                clean["created_at"] = existing.get("created_at", clean["created_at"])
+                clean["history"] = existing.get("history", [])
+                self._task_log(clean, "edited")
+                tasks = [clean if t["id"] == task_id else t for t in tasks]
+            else:
+                self._task_log(clean, "created")
+                tasks.append(clean)
+            tasks_store.save_tasks(tasks)
+            return {"ok": True, "id": clean["id"]}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "message": str(e)}
+
+    def cloud_task_duplicate(self, task_id):
+        try:
+            tasks = tasks_store.load_tasks()
+            orig = self._find_task(tasks, task_id)
+            if not orig:
+                return {"ok": False, "message": "That task no longer exists."}
+            copy = tasks_store.validate_task({**orig, "id": "", "name": orig["name"] + " (copy)",
+                                              "status": "pending", "history": [], "last_activity": 0, "last_result": ""})
+            self._task_log(copy, "duplicated")
+            tasks.append(copy)
+            tasks_store.save_tasks(tasks)
+            return {"ok": True}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "message": str(e)}
+
+    def cloud_task_status(self, task_id, status):
+        try:
+            if status not in tasks_store.STATUSES:
+                return {"ok": False, "message": "Unknown status."}
+            tasks = tasks_store.load_tasks()
+            t = self._find_task(tasks, task_id)
+            if not t:
+                return {"ok": False, "message": "That task no longer exists."}
+            t["status"] = status
+            self._task_log(t, f"marked {status}")
+            tasks_store.save_tasks(tasks)
+            return {"ok": True}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "message": str(e)}
+
+    def cloud_task_delete(self, task_id):
+        try:
+            tasks_store.save_tasks([t for t in tasks_store.load_tasks() if t["id"] != task_id])
+            return {"ok": True}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "message": str(e)}
+
+    def cloud_task_check(self, task_id):
+        try:
+            tasks = tasks_store.load_tasks()
+            t = self._find_task(tasks, task_id)
+            if not t:
+                return {"ok": False, "message": "That task no longer exists."}
+            url = (t.get("url") or "").strip()
+            if not url:
+                return {"ok": False, "message": "This task has no website to check."}
+            if not url.lower().startswith(("http://", "https://")):
+                url = "https://" + url
+            try:
+                req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "Trickster-TaskManager"})
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    result = f"up ({resp.status})"
+            except urllib.error.HTTPError as exc:
+                result = f"responded ({exc.code})"
+            except Exception as exc:  # noqa: BLE001
+                result = f"no response ({str(getattr(exc, 'reason', '') or exc) or type(exc).__name__})"
+            t["last_result"] = result
+            self._task_log(t, "availability check: " + result)
+            tasks_store.save_tasks(tasks)
+            return {"ok": True, "result": result}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "message": str(e)}
+
+    def cloud_task_open(self, task_id):
+        """Manual, confirmed: open the task's assigned profiles at its URL."""
+        try:
+            tasks = tasks_store.load_tasks()
+            t = self._find_task(tasks, task_id)
+            if not t:
+                return {"ok": False, "message": "That task no longer exists."}
+            url = (t.get("url") or "").strip()
+            _, files = self._task_profile_maps()
+            targets = [pid for pid in t.get("profiles", []) if pid in files]
+            if not targets:
+                return {"ok": False, "message": "No profiles from this task are on this computer."}
+            opened, failed = 0, []
+            for pid in targets:
+                filename = files[pid]
+                try:
+                    if url:
+                        path = PROFILES_DIR / filename
+                        data = json.loads(path.read_text())
+                        before = data.get("start_url", "")
+                        clean_url = plan_runner.normalise_url(url) or url
+                        data["start_url"] = clean_url
+                        path.write_text(json.dumps(data, indent=2))
+                        try:
+                            res = self.launch_profile(filename, force=True)
+                        finally:
+                            data2 = json.loads(path.read_text())
+                            data2["start_url"] = before
+                            path.write_text(json.dumps(data2, indent=2))
+                    else:
+                        res = self.launch_profile(filename, force=True)
+                    if isinstance(res, dict) and not res.get("ok", True):
+                        failed.append(f"{filename}: {res.get('message', 'failed')}")
+                    else:
+                        opened += 1
+                except Exception as exc:  # noqa: BLE001
+                    failed.append(f"{filename}: {exc}")
+            if opened:
+                t["status"] = "running"
+            self._task_log(t, f"opened {opened} profile(s)" + (f"; {len(failed)} failed" if failed else ""))
+            tasks_store.save_tasks(tasks)
+            msg = f"Opened {opened} profile(s) at the task's page." if opened else "Nothing opened."
+            if failed:
+                msg += " Couldn't open: " + "; ".join(failed[:3])
+            return {"ok": opened > 0, "message": msg}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "message": str(e)}
+
+    def cloud_task_export(self):
+        try:
+            return {"ok": True, "json": json.dumps({"tasks": tasks_store.load_tasks()}, indent=2)}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": False, "message": str(e)}
+
+    def cloud_task_import(self, text, replace=False):
+        try:
+            try:
+                data = json.loads(text)
+            except (ValueError, TypeError) as exc:
+                return {"ok": False, "message": "That isn't valid JSON: " + str(exc).splitlines()[0]}
+            incoming = data.get("tasks", data) if isinstance(data, dict) else data
+            if not isinstance(incoming, list):
+                return {"ok": False, "message": "The file doesn't contain a list of tasks."}
+            cleaned = [c for c in (tasks_store.validate_task(x) for x in incoming) if c]
+            if not cleaned:
+                return {"ok": False, "message": "No readable tasks found."}
+            existing = [] if replace else tasks_store.load_tasks()
+            existing_ids = {t["id"] for t in existing}
+            added = 0
+            for c in cleaned:
+                if c["id"] in existing_ids:
+                    c["id"] = "task_" + uuid.uuid4().hex[:12]
+                existing.append(c)
+                existing_ids.add(c["id"])
+                added += 1
+            tasks_store.save_tasks(existing)
+            return {"ok": True, "added": added}
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "message": str(e)}
 

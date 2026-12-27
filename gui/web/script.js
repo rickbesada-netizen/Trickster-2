@@ -2390,3 +2390,185 @@ document.getElementById('ma-save').addEventListener('click', async () => {
   if (r.ok) { managedEditModal.hidden = true; await loadManaged(); }
   else { const err = document.getElementById('ma-error'); err.textContent = r.message; err.hidden = false; }
 });
+
+// ---- Profile Task Manager ----
+const TASK_TYPES = { open_url: 'Open website', availability_check: 'Availability check', site_test: 'Test my own site', reminder: 'Reminder only' };
+const TASK_PRIOS = { high: 'High', normal: 'Normal', low: 'Low' };
+const TASK_STATES = { pending: 'Pending', ready: 'Ready', running: 'Running', completed: 'Completed', failed: 'Failed', cancelled: 'Cancelled' };
+const SCHED_MODES = { none: 'No schedule', once: 'Once (on a date)', daily: 'Every day', weekly: 'Every week', monthly: 'Every month' };
+const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+let taskFilter = 'all';
+let taskEditingId = null;
+
+function tasksResolveProfiles(textValue) {
+  const ids = new Set();
+  String(textValue || '').split(',').map(x => x.trim()).filter(Boolean).forEach(tok => {
+    const range = tok.match(/^(\d+)\s*-\s*(\d+)$/);
+    if (range) { const a = +range[1], b = +range[2]; allProfiles.forEach(p => { if (p.number >= Math.min(a, b) && p.number <= Math.max(a, b)) ids.add(p.id); }); return; }
+    if (/^\d+$/.test(tok)) { const p = allProfiles.find(p => p.number === +tok); if (p) ids.add(p.id); return; }
+    const byName = allProfiles.find(p => (p.id || '').toLowerCase() === tok.toLowerCase());
+    if (byName) ids.add(byName.id);
+  });
+  return [...ids];
+}
+function tasksProfilesToText(ids) {
+  return (ids || []).map(id => { const p = allProfiles.find(p => p.id === id); return p ? p.number : null; }).filter(x => x != null).sort((a, b) => a - b).join(', ');
+}
+
+const tasksModal = document.getElementById('tasks-modal');
+const tasksList = document.getElementById('tasks-list');
+const tasksFilters = document.getElementById('tasks-filters');
+const taskEditModal = document.getElementById('task-edit-modal');
+const taskJsonModal = document.getElementById('task-json-modal');
+
+function drawTaskSchedule(sch) {
+  sch = sch || {};
+  const mode = document.getElementById('tk-mode').value;
+  const wrap = document.getElementById('tk-sched');
+  const time = `<label class="field-label">Time of day<input type="time" id="tk-time" value="${escapeHtml(sch.time || '09:00')}" /></label>`;
+  const date = `<label class="field-label">Date<input type="date" id="tk-date" value="${escapeHtml(sch.date || '')}" /></label>`;
+  const day = `<label class="field-label">Day of month (1-31)<input type="number" id="tk-day" min="1" max="31" value="${sch.day || 1}" /></label>`;
+  const wd = `<label class="field-label">Day of week<select id="tk-weekday">${WEEKDAYS.map((t, i) => `<option value="${i}" ${i === (sch.weekday || 0) ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`;
+  let html = '';
+  if (mode === 'once') html = date + time;
+  if (mode === 'daily') html = time;
+  if (mode === 'weekly') html = wd + time;
+  if (mode === 'monthly') html = day + time;
+  wrap.innerHTML = html;
+}
+
+function openTaskEdit(task) {
+  task = task || {};
+  const sch = task.schedule || {};
+  taskEditingId = task.id || null;
+  document.getElementById('task-edit-title').textContent = task.id ? 'Edit task' : 'New task';
+  document.getElementById('tk-name').value = task.name || '';
+  document.getElementById('tk-desc').value = task.description || '';
+  document.getElementById('tk-url').value = task.url || '';
+  document.getElementById('tk-type').value = task.type || 'open_url';
+  document.getElementById('tk-prio').value = task.priority || 'normal';
+  document.getElementById('tk-assign').value = task.profiles ? tasksProfilesToText(task.profiles)
+    : allProfiles.filter(p => selectedFiles.has(p.file)).map(p => p.number).sort((a, b) => a - b).join(', ');
+  document.getElementById('tk-group').value = task.group || '';
+  document.getElementById('tk-mode').value = sch.mode || 'none';
+  document.getElementById('tk-notes').value = task.notes || '';
+  document.getElementById('tk-error').hidden = true;
+  drawTaskSchedule(sch);
+  taskEditModal.hidden = false;
+}
+
+async function loadTasks() {
+  const result = await window.pywebview.api.cloud_tasks();
+  if (!result.ok) { tasksList.innerHTML = `<p class="modal-sub">${escapeHtml(result.message || 'Could not load.')}</p>`; return; }
+  const counts = { all: result.tasks.length };
+  Object.keys(TASK_STATES).forEach(k => counts[k] = result.tasks.filter(t => t.status === k).length);
+  const dueCount = result.tasks.filter(t => t.due_now).length;
+  const chip = (key, label) => `<button class="btn btn-small ${taskFilter === key ? 'btn-primary' : 'btn-ghost'}" data-task-filter="${key}">${label}</button>`;
+  tasksFilters.innerHTML = chip('all', `All (${counts.all})`) + (dueCount ? chip('due', `Due now (${dueCount})`) : '')
+    + Object.entries(TASK_STATES).map(([k, t]) => counts[k] ? chip(k, `${t} (${counts[k]})`) : '').join('');
+  const rows = result.tasks.filter(t => taskFilter === 'all' || (taskFilter === 'due' ? t.due_now : t.status === taskFilter));
+  if (!rows.length) { tasksList.innerHTML = `<p class="modal-sub">${result.tasks.length ? 'No tasks match this filter.' : 'No tasks yet. Create one to get started.'}</p>`; return; }
+  tasksList.innerHTML = rows.map(t => {
+    const meta = [TASK_TYPES[t.type] || t.type, TASK_PRIOS[t.priority] + ' priority',
+      t.profile_names.length ? t.profile_names.length + ' profile' + (t.profile_names.length === 1 ? '' : 's') : 'no profiles',
+      escapeHtml(t.url || ''), (t.schedule && t.schedule.mode !== 'none') ? (SCHED_MODES[t.schedule.mode] + (t.next_due ? ' · next ' + t.next_due : '')) : '',
+      escapeHtml(t.last_result || '')].filter(Boolean).join(' · ');
+    const when = t.last_activity ? new Date(t.last_activity).toLocaleString() : '';
+    const btns = [];
+    if (t.url && (t.type === 'open_url' || t.type === 'site_test')) btns.push(`<button class="btn btn-primary btn-small" data-task-open="${t.id}">Open URL</button>`);
+    if (t.url) btns.push(`<button class="btn btn-ghost btn-small" data-task-check="${t.id}">Check</button>`);
+    btns.push(`<button class="btn btn-ghost btn-small" data-task-edit="${t.id}">Edit</button>`);
+    btns.push(`<button class="btn btn-ghost btn-small" data-task-dup="${t.id}">Duplicate</button>`);
+    if (t.status !== 'completed') btns.push(`<button class="btn btn-ghost btn-small" data-task-complete="${t.id}">Complete</button>`);
+    if (t.status !== 'cancelled' && t.status !== 'completed') btns.push(`<button class="btn btn-ghost btn-small" data-task-cancel="${t.id}">Cancel</button>`);
+    btns.push(`<button class="btn btn-ghost btn-small" data-task-del="${t.id}" data-task-name="${escapeHtml(t.name)}">Delete</button>`);
+    return `<div class="team-member-row${t.due_now ? ' signin-warn' : ''}">
+      <div style="flex:1;min-width:0"><strong>${t.due_now ? '⏰ ' : ''}${escapeHtml(t.name)}</strong> <span class="task-pill task-${t.status}">${TASK_STATES[t.status] || t.status}</span>
+        <div class="modal-sub">${meta}</div>
+        ${t.missing && t.missing.length ? `<div class="modal-sub" style="color:var(--warn,#e0a800)">${t.missing.length} assigned profile(s) not on this computer</div>` : ''}
+        ${when ? `<div class="modal-sub">Last activity: ${escapeHtml(when)}</div>` : ''}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end">${btns.join('')}</div>
+    </div>`;
+  }).join('');
+}
+
+document.getElementById('nav-tasks').addEventListener('click', async (e) => { e.preventDefault(); tasksModal.hidden = false; await loadTasks(); });
+document.getElementById('tasks-close').addEventListener('click', () => { tasksModal.hidden = true; });
+tasksModal.addEventListener('click', (e) => { if (e.target === tasksModal) tasksModal.hidden = true; });
+document.getElementById('task-add').addEventListener('click', () => openTaskEdit(null));
+document.getElementById('tk-mode').addEventListener('change', () => drawTaskSchedule({
+  time: (document.getElementById('tk-time') || {}).value, date: (document.getElementById('tk-date') || {}).value,
+  weekday: +(document.getElementById('tk-weekday') || {}).value || 0, day: +(document.getElementById('tk-day') || {}).value || 1 }));
+document.getElementById('tk-cancel').addEventListener('click', () => { taskEditModal.hidden = true; });
+
+tasksFilters.addEventListener('click', (e) => { const b = e.target.closest('[data-task-filter]'); if (b) { taskFilter = b.getAttribute('data-task-filter'); loadTasks(); } });
+
+tasksList.addEventListener('click', async (e) => {
+  const get = a => e.target.closest(`[data-task-${a}]`);
+  const edit = get('edit'); if (edit) { const r = await window.pywebview.api.cloud_tasks(); openTaskEdit((r.tasks || []).find(t => t.id === edit.getAttribute('data-task-edit'))); return; }
+  const open = get('open');
+  if (open) {
+    const id = open.getAttribute('data-task-open');
+    const r = await window.pywebview.api.cloud_tasks();
+    const t = (r.tasks || []).find(x => x.id === id);
+    if (!confirm(`Open ${t ? t.profile_names.length : ''} profile(s) at:\n${t ? t.url : ''}\n\nThis opens the profiles now — nothing is automated.`)) return;
+    const res = await window.pywebview.api.cloud_task_open(id); if (!res.ok && res.message) alert(res.message); await loadTasks(); return;
+  }
+  const check = get('check'); if (check) { const res = await window.pywebview.api.cloud_task_check(check.getAttribute('data-task-check')); if (!res.ok && res.message) alert(res.message); await loadTasks(); return; }
+  const dup = get('dup'); if (dup) { await window.pywebview.api.cloud_task_duplicate(dup.getAttribute('data-task-dup')); await loadTasks(); return; }
+  const comp = get('complete'); if (comp) { await window.pywebview.api.cloud_task_status(comp.getAttribute('data-task-complete'), 'completed'); await loadTasks(); return; }
+  const canc = get('cancel'); if (canc) { await window.pywebview.api.cloud_task_status(canc.getAttribute('data-task-cancel'), 'cancelled'); await loadTasks(); return; }
+  const del = get('del');
+  if (del) {
+    if (!confirm(`Delete "${del.getAttribute('data-task-name')}"? This can't be undone.`)) return;
+    await window.pywebview.api.cloud_task_delete(del.getAttribute('data-task-del')); await loadTasks(); return;
+  }
+});
+
+document.getElementById('tk-save').addEventListener('click', async () => {
+  const fields = {
+    id: taskEditingId || '', name: document.getElementById('tk-name').value, description: document.getElementById('tk-desc').value,
+    url: document.getElementById('tk-url').value, type: document.getElementById('tk-type').value, priority: document.getElementById('tk-prio').value,
+    group: document.getElementById('tk-group').value, notes: document.getElementById('tk-notes').value,
+    profiles: tasksResolveProfiles(document.getElementById('tk-assign').value),
+    schedule: { mode: document.getElementById('tk-mode').value,
+      time: (document.getElementById('tk-time') || {}).value || '09:00', date: (document.getElementById('tk-date') || {}).value || '',
+      weekday: +((document.getElementById('tk-weekday') || {}).value) || 0, day: +((document.getElementById('tk-day') || {}).value) || 1 },
+  };
+  if (!fields.name.trim()) { const err = document.getElementById('tk-error'); err.textContent = 'Give the task a name.'; err.hidden = false; return; }
+  const r = await window.pywebview.api.cloud_task_save(fields);
+  if (r.ok) { taskEditModal.hidden = true; await loadTasks(); }
+  else { const err = document.getElementById('tk-error'); err.textContent = r.message; err.hidden = false; }
+});
+
+// import / export
+document.getElementById('task-export-btn').addEventListener('click', async () => {
+  const r = await window.pywebview.api.cloud_task_export(); if (!r.ok) { alert(r.message); return; }
+  document.getElementById('task-json-title').textContent = 'Export tasks (JSON)';
+  document.getElementById('task-json-sub').textContent = 'Copy this and save it as a .json file to back up or move your tasks.';
+  document.getElementById('task-json-area').value = r.json;
+  document.getElementById('task-json-area').readOnly = true;
+  document.getElementById('task-json-replace-wrap').hidden = true;
+  taskJsonModal.dataset.mode = 'export';
+  taskJsonModal.hidden = false;
+});
+document.getElementById('task-import-btn').addEventListener('click', () => {
+  document.getElementById('task-json-title').textContent = 'Import tasks (JSON)';
+  document.getElementById('task-json-sub').textContent = 'Paste a tasks JSON file. Duplicate IDs are renumbered automatically so nothing is overwritten.';
+  document.getElementById('task-json-area').value = '';
+  document.getElementById('task-json-area').readOnly = false;
+  document.getElementById('task-json-replace-wrap').hidden = false;
+  document.getElementById('task-json-replace').checked = false;
+  taskJsonModal.dataset.mode = 'import';
+  taskJsonModal.hidden = false;
+});
+document.getElementById('task-json-cancel').addEventListener('click', () => { taskJsonModal.hidden = true; });
+document.getElementById('task-json-ok').addEventListener('click', async () => {
+  if (taskJsonModal.dataset.mode === 'export') {
+    const area = document.getElementById('task-json-area'); area.select();
+    if (navigator.clipboard) navigator.clipboard.writeText(area.value);
+    taskJsonModal.hidden = true; return;
+  }
+  const res = await window.pywebview.api.cloud_task_import(document.getElementById('task-json-area').value, document.getElementById('task-json-replace').checked);
+  if (res.ok) { taskJsonModal.hidden = true; await loadTasks(); } else { alert(res.message); }
+});

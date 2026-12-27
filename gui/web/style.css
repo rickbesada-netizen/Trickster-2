@@ -882,3 +882,4 @@ body {
 .code-chip { font-family: ui-monospace, Consolas, monospace; font-size: 13px; font-weight: 700; background: none; color: var(--accent); border: 1px solid var(--accent); border-radius: 6px; padding: 2px 8px; cursor: pointer; white-space: nowrap; }
 .code-chip:hover { background: var(--accent); color: var(--panel); }
 .code-empty { color: var(--muted); }
+.tasks-filters{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}.task-pill{font-size:11px;padding:1px 7px;border-radius:10px;border:1px solid var(--border,#444);opacity:.85}.task-running,.task-ready{border-color:#3fb6a8}.task-completed{border-color:#3fb950}.task-failed{border-color:#f85149}.task-cancelled{opacity:.5}

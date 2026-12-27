@@ -60,6 +60,7 @@
         <a class="nav-item" id="nav-fleet" href="#">Fleet Schedule</a>
         <a class="nav-item" id="nav-devices" href="#">My Computers</a>
         <a class="nav-item" id="nav-managed" href="#">Managed Accounts</a>
+        <a class="nav-item" id="nav-tasks" href="#">Profile Task Manager</a>
         <a class="nav-item" id="nav-android" href="#">Android Emulator</a>
         <a class="nav-item" id="nav-clients" href="#">Clients</a>
         <a class="nav-item" id="nav-texts" href="#">Texts &amp; Codes</a>
@@ -813,5 +814,64 @@
   <div id="toast-box" style="position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:8px;z-index:9999;max-width:340px;"></div>
 
   <script src="script.js"></script>
+
+  <!-- Profile Task Manager -->
+  <div class="modal-overlay" id="tasks-modal" hidden>
+    <div class="modal modal-wide" role="dialog" aria-labelledby="tasks-modal-title">
+      <h2 id="tasks-modal-title">Profile Task Manager</h2>
+      <p class="modal-sub">Plan and track jobs for your profiles. Schedules are reminders &mdash; nothing opens a website on its own.</p>
+      <div id="tasks-filters" class="tasks-filters"></div>
+      <div id="tasks-list" class="team-members-list"></div>
+      <div class="modal-actions">
+        <button class="btn btn-primary btn-small" id="task-add">+ New task</button>
+        <button class="btn btn-ghost btn-small" id="task-import-btn">Import JSON</button>
+        <button class="btn btn-ghost btn-small" id="task-export-btn">Export JSON</button>
+        <button class="btn btn-ghost" id="tasks-close">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Task edit -->
+  <div class="modal-overlay" id="task-edit-modal" hidden>
+    <div class="modal modal-wide" role="dialog" aria-labelledby="task-edit-title">
+      <h2 id="task-edit-title">New task</h2>
+      <label class="field-label">Task name<input type="text" id="tk-name" /></label>
+      <label class="field-label">Description<input type="text" id="tk-desc" /></label>
+      <label class="field-label">Website URL (optional)<input type="text" id="tk-url" placeholder="https://…" /></label>
+      <label class="field-label">Task type
+        <select id="tk-type"><option value="open_url">Open website</option><option value="availability_check">Availability check</option><option value="site_test">Test my own site</option><option value="reminder">Reminder only</option></select>
+      </label>
+      <label class="field-label">Priority
+        <select id="tk-prio"><option value="high">High</option><option value="normal" selected>Normal</option><option value="low">Low</option></select>
+      </label>
+      <label class="field-label">Assign to profiles (NO.s, ranges or names)<input type="text" id="tk-assign" placeholder="e.g. 1, 5, 20-25" /></label>
+      <label class="field-label">Group (optional)<input type="text" id="tk-group" /></label>
+      <label class="field-label">Schedule (reminder)
+        <select id="tk-mode"><option value="none">No schedule</option><option value="once">Once (on a date)</option><option value="daily">Every day</option><option value="weekly">Every week</option><option value="monthly">Every month</option></select>
+      </label>
+      <div id="tk-sched"></div>
+      <label class="field-label">Notes (optional)<input type="text" id="tk-notes" /></label>
+      <p class="modal-sub" id="tk-error" hidden></p>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="tk-cancel">Cancel</button>
+        <button class="btn btn-primary" id="tk-save">Save task</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Task JSON (import/export) -->
+  <div class="modal-overlay" id="task-json-modal" hidden>
+    <div class="modal modal-wide" role="dialog" aria-labelledby="task-json-title">
+      <h2 id="task-json-title">Tasks JSON</h2>
+      <p class="modal-sub" id="task-json-sub"></p>
+      <textarea id="task-json-area" rows="12" style="width:100%"></textarea>
+      <label class="field-label field-check" id="task-json-replace-wrap" hidden><input type="checkbox" id="task-json-replace" /> Replace all current tasks (otherwise add to them)</label>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" id="task-json-cancel">Cancel</button>
+        <button class="btn btn-primary" id="task-json-ok">OK</button>
+      </div>
+    </div>
+  </div>
+
 </body>
 </html>
