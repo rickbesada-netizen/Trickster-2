@@ -891,3 +891,38 @@ body {
 .task-pill.asi-willrefresh { background:#1d3357; color:#6fb0ff; }
 .task-pill.asi-needslogin { background:#4a2330; color:#ff8aa0; }
 .task-pill.asi-revoked { background:#3a3a3a; color:#bbb; }
+
+/* field-label: stacked label + full-width input (used by Managed Accounts,
+   Profile Task Manager and Auto Sign-In forms). Without this the label text
+   and input ran together inline. */
+.field-label {
+  display: block;
+  margin-bottom: 12px;
+  font-size: 11px;
+  color: var(--muted);
+  font-family: var(--mono);
+}
+.field-label input,
+.field-label select,
+.field-label textarea {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+  padding: 9px 10px;
+  background: var(--panel-raised);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.field-label.field-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.field-label.field-check input {
+  display: inline-block;
+  width: auto;
+  margin-top: 0;
+}
