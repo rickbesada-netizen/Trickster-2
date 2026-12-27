@@ -2674,6 +2674,12 @@ class Api:
                         opened += 1
                 except Exception as exc:  # noqa: BLE001
                     failed.append(f"{filename}: {exc}")
+                # Stagger launches: give each window time to appear and get its
+                # own numbered taskbar icon before the next opens, otherwise
+                # simultaneous windows can be mis-identified and one keeps the
+                # plain Chromium icon.
+                if pid != targets[-1]:
+                    time.sleep(1.2)
             if opened:
                 t["status"] = "running"
             self._task_log(t, f"opened {opened} profile(s)" + (f"; {len(failed)} failed" if failed else ""))
