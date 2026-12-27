@@ -368,6 +368,18 @@ class CloudSync:
             profile["proxy"] = row["proxy"]
             profile["profile_id"] = row["profile_id"]
             out_path = local_dir / f"{row['profile_id']}.json"
+            # Keep the newest "last opened" time: a profile opened on this PC may
+            # have a newer value than the cloud copy (which is only updated on
+            # Push), so don't let a Pull wipe it back to blank.
+            try:
+                if out_path.exists():
+                    local = json.loads(out_path.read_text())
+                    newest = max(float(profile.get("last_opened") or 0),
+                                 float(local.get("last_opened") or 0))
+                    if newest:
+                        profile["last_opened"] = newest
+            except Exception:  # noqa: BLE001
+                pass
             out_path.write_text(json.dumps(profile, indent=2))
             count += 1
         return count
