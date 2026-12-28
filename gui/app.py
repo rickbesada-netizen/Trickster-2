@@ -669,21 +669,14 @@ class Api:
         return status
 
     def _home_elsewhere(self, data):
-        """Name of this profile's home computer if it's a different one, else None."""
-        home = data.get("home_computer") or {}
-        if home.get("id") and home["id"] != machine_id():
-            return home.get("name") or "another computer"
+        """Home-computer concept removed: profiles belong to the signed-in
+        Trickster account and sync across computers, so a profile is never
+        'owned' by one machine. Always None (no warning, no prompt)."""
         return None
 
     def _claim_home(self, path, data):
-        """First launch on a computer makes it the profile's home computer."""
-        if (data.get("home_computer") or {}).get("id"):
-            return
-        data["home_computer"] = {"id": machine_id(), "name": platform.node() or "this computer"}
-        try:
-            path.write_text(json.dumps(data, indent=2))
-        except OSError:
-            pass
+        """No-op: profiles are not tied to a home computer any more."""
+        return
 
     def set_home_here(self, filename):
         path = PROFILES_DIR / filename

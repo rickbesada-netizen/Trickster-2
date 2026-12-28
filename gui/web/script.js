@@ -75,7 +75,6 @@ function signinHtml(p) {
     parts.push(`<span class="signin-badge signin-${cls}" title="${g.state === 'getting_old' ? 'Not used for 2+ weeks. Open it and browse for a minute so Google keeps it signed in.' : ''}">${text}</span>`);
   }
   if (used) parts.push(`<span class="signin-used">${used}</span>`);
-  if (p.home_elsewhere) parts.push(`<span class="signin-badge signin-warn" title="This profile's home computer is ${escapeHtml(p.home_elsewhere)}">🖥 ${escapeHtml(p.home_elsewhere)}</span>`);
   return parts.length ? `<div class="cell-sub signin-line">${parts.join(' ')}</div>` : '';
 }
 
@@ -369,17 +368,7 @@ tbody.addEventListener('click', async (e) => {
   if (!file) return;
 
   setStatus(`Launching ${file}…`, 'busy');
-  let result = await window.pywebview.api.launch_profile(file, Boolean(checkFile));
-  if (result.needs_confirm) {
-    // This profile was set up on another computer. Opening it here can sign it out.
-    const go = confirm(`This profile is set up on ${result.home}.\n\nOpening it on this computer can make Google and other sites sign it out. Open it here anyway?`);
-    if (!go) { setStatus('Not opened.', ''); return; }
-    if (confirm(`Make this computer its home computer from now on?\n\nChoose OK only if this profile is moving here for good. Choose Cancel to open it here just this once.`)) {
-      await window.pywebview.api.set_home_here(file);
-      await loadProfiles();
-    }
-    result = await window.pywebview.api.launch_profile(file, Boolean(checkFile), true);
-  }
+  const result = await window.pywebview.api.launch_profile(file, Boolean(checkFile));
   setStatus(result.message, result.ok ? 'ok' : 'bad');
   refreshOpenState();
 });
