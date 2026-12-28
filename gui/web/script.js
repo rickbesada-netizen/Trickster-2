@@ -2826,10 +2826,12 @@ function renderProxyManager() {
     return String(p.number).includes(q) || (p.file || '').toLowerCase().includes(q) || (p.proxy_server || '').toLowerCase().includes(q);
   });
   pmList.innerHTML = rows.map(p => `
-    <div class="pm-row">
+    <div class="pm-row" data-pm-file="${p.file}">
       <span class="pm-no">${p.number}</span>
       <span class="pm-name" title="${escapeHtml(p.file || '')}">${escapeHtml(p.file || '')}</span>
       <span class="pm-proxy ${p.proxy_configured ? '' : 'pm-none'}">${p.proxy_configured ? escapeHtml(p.proxy_server || 'Configured') : 'No proxy'}</span>
+      <span class="pm-health" data-pm-health="${p.file}"></span>
+      <button class="btn btn-ghost btn-small" data-pm-test="${p.file}">Test</button>
       <button class="btn btn-ghost btn-small" data-pm-edit="${p.file}">Edit</button>
     </div>`).join('') || '<p class="modal-sub">No matching profiles.</p>';
 }
@@ -2849,7 +2851,35 @@ document.getElementById('pm-bulk').addEventListener('click', () => {
   const rb = document.getElementById('bulk-result'); if (rb) rb.hidden = true;
   bulkModal.hidden = false; bulkProxiesInput.focus();
 });
-pmList.addEventListener('click', (e) => {
+pmList.addEventListener('click', async (e) => {
   const edit = e.target.closest('[data-pm-edit]');
-  if (edit) openProxyModal(edit.getAttribute('data-pm-edit'));
+  if (edit) { openProxyModal(edit.getAttribute('data-pm-edit')); return; }
+  const test = e.target.closest('[data-pm-test]');
+  if (test) { await testOneProxy(test.getAttribute('data-pm-test')); return; }
+});
+
+function setHealth(file, text, cls) {
+  const el = pmList.querySelector(`[data-pm-health="${CSS.escape(file)}"]`);
+  if (el) { el.textContent = text; el.className = 'pm-health ' + (cls || ''); }
+}
+
+async function testOneProxy(file) {
+  setHealth(file, 'testing…', 'pm-testing');
+  try {
+    const r = await window.pywebview.api.check_proxy(file);
+    if (!r.ok) { setHealth(file, r.message || 'error', 'pm-down'); return; }
+    if (r.status === 'none') { setHealth(file, 'no proxy', ''); }
+    else if (r.status === 'up') { setHealth(file, `${r.ms} ms · ${r.ip || 'up'}`, r.rating === 'slow' ? 'pm-slow' : 'pm-up'); }
+    else { setHealth(file, r.message || 'down', 'pm-down'); }
+  } catch (err) { setHealth(file, 'error', 'pm-down'); }
+}
+
+document.getElementById('pm-test-all').addEventListener('click', async (e) => {
+  const btn = e.target;
+  const files = [...pmList.querySelectorAll('[data-pm-file]')].map(el => el.getAttribute('data-pm-file'));
+  if (!files.length) return;
+  if (files.length > 40 && !(await appConfirm(`Test ${files.length} proxies one by one? This can take a while. Tip: filter or search first to test fewer.`, 'Test them'))) return;
+  btn.disabled = true; btn.textContent = 'Testing…';
+  for (const f of files) { await testOneProxy(f); }  // sequential, so one bad proxy doesn't stall the rest
+  btn.disabled = false; btn.textContent = 'Test shown';
 });

@@ -1706,6 +1706,58 @@ class Api:
             "start_url": data.get("start_url", ""),
         }
 
+    def check_proxy(self, filename):
+        """Health-test a profile's proxy without opening a browser: make a quick
+        request through it and report whether it works, how fast (ms), and the
+        IP it comes out on. 'No proxy' profiles report as direct."""
+        import time as _t
+        import urllib.error
+        import urllib.parse
+        import urllib.request
+        path = PROFILES_DIR / filename
+        if not path.exists():
+            return {"ok": False, "message": "Profile not found"}
+        try:
+            proxy = json.loads(path.read_text()).get("proxy", {})
+        except (OSError, json.JSONDecodeError):
+            return {"ok": False, "message": "Can't read this profile"}
+        server = (proxy.get("server") or "").strip()
+        if not server or "your-proxy-host" in server:
+            return {"ok": True, "status": "none", "message": "No proxy (runs on your real IP)"}
+
+        if "://" not in server:
+            server = "http://" + server
+        scheme, rest = server.split("://", 1)
+        user = urllib.parse.quote(proxy.get("username") or "", safe="")
+        pw = urllib.parse.quote(proxy.get("password") or "", safe="")
+        auth = f"{user}:{pw}@" if user else ""
+        proxy_url = f"{scheme}://{auth}{rest}"
+
+        try:
+            import ssl as _ssl
+            try:
+                import certifi
+                ctx = _ssl.create_default_context(cafile=certifi.where())
+            except Exception:  # noqa: BLE001
+                ctx = _ssl.create_default_context()
+            handler = urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url})
+            opener = urllib.request.build_opener(handler, urllib.request.HTTPSHandler(context=ctx))
+            start = _t.time()
+            with opener.open("https://api.ipify.org?format=json", timeout=12) as resp:
+                body = resp.read().decode()
+            ms = int((_t.time() - start) * 1000)
+            ip = ""
+            try:
+                ip = json.loads(body).get("ip", "")
+            except Exception:  # noqa: BLE001
+                pass
+            rating = "fast" if ms < 1500 else ("ok" if ms < 4000 else "slow")
+            return {"ok": True, "status": "up", "ms": ms, "ip": ip, "rating": rating}
+        except urllib.error.HTTPError as e:
+            return {"ok": True, "status": "down", "message": f"Proxy returned error {e.code}"}
+        except Exception as e:  # noqa: BLE001
+            return {"ok": True, "status": "down", "message": f"Couldn't connect: {e}"}
+
     def save_profile_proxy(self, filename, server, username, password, start_url=""):
         path = PROFILES_DIR / filename
         if not path.exists():

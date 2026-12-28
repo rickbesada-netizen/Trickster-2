@@ -1002,3 +1002,10 @@ body {
 .pm-proxy { flex: 1; min-width: 0; font-family: var(--mono, monospace); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted, #aaa); }
 .pm-proxy.pm-none { color: #e0a800; font-style: italic; }
 .pm-filter { font-size: 12px; color: var(--muted, #aaa); display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+
+/* Proxy Manager health results */
+.pm-health { min-width: 120px; font-size: 12px; font-family: var(--mono, monospace); color: var(--muted, #aaa); }
+.pm-health.pm-up { color: #56d58a; }
+.pm-health.pm-slow { color: #e0a800; }
+.pm-health.pm-down { color: #ff8aa0; }
+.pm-health.pm-testing { color: #6fb0ff; font-style: italic; }
