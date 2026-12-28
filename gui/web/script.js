@@ -998,7 +998,7 @@ document.getElementById('proxy-save').addEventListener('click', async () => {
   );
   setStatus(result.message, result.ok ? 'ok' : 'bad');
   closeProxyModal();
-  if (result.ok) await loadProfiles();
+  if (result.ok) { await loadProfiles(); renderProxyManager(); }
 });
 
 // --- Bulk proxy modal ---
@@ -1028,7 +1028,7 @@ document.getElementById('bulk-save').addEventListener('click', async () => {
   const result = await window.pywebview.api.bulk_assign_proxies(text);
   setStatus(result.message, result.ok ? 'ok' : 'bad');
   const lines = [].concat(result.details || [], (result.skipped || []).map((s) => 'SKIPPED — ' + s));
-  if (result.ok) await loadProfiles();
+  if (result.ok) { await loadProfiles(); renderProxyManager(); }
   if (result.ok && !(result.skipped && result.skipped.length)) {
     closeBulkModal();
     bulkProxiesInput.value = '';
@@ -2805,4 +2805,51 @@ document.getElementById('asi-json-ok').addEventListener('click', async () => {
   }
   const r = await window.pywebview.api.autosignin_import(area.value);
   if (r.ok) { asiJsonModal.hidden = true; await loadAutoSignin(); } else { alert(r.message); }
+});
+
+// --- Proxy Manager: every profile's current proxy in one place, edit any one, or bulk assign ---
+const pmModal = document.getElementById('proxy-manager-modal');
+const pmList = document.getElementById('pm-list');
+const pmSearch = document.getElementById('pm-search');
+const pmOnlyMissing = document.getElementById('pm-only-missing');
+
+function renderProxyManager() {
+  if (!pmModal || pmModal.hidden) return;
+  const q = (pmSearch.value || '').toLowerCase().trim();
+  const onlyMissing = pmOnlyMissing.checked;
+  const total = allProfiles.length, withProxy = allProfiles.filter(p => p.proxy_configured).length;
+  document.getElementById('pm-summary').textContent =
+    `${withProxy} of ${total} profiles have a proxy. Click Edit to change one, or Bulk assign to set many at once.`;
+  const rows = allProfiles.filter(p => {
+    if (onlyMissing && p.proxy_configured) return false;
+    if (!q) return true;
+    return String(p.number).includes(q) || (p.file || '').toLowerCase().includes(q) || (p.proxy_server || '').toLowerCase().includes(q);
+  });
+  pmList.innerHTML = rows.map(p => `
+    <div class="pm-row">
+      <span class="pm-no">${p.number}</span>
+      <span class="pm-name" title="${escapeHtml(p.file || '')}">${escapeHtml(p.file || '')}</span>
+      <span class="pm-proxy ${p.proxy_configured ? '' : 'pm-none'}">${p.proxy_configured ? escapeHtml(p.proxy_server || 'Configured') : 'No proxy'}</span>
+      <button class="btn btn-ghost btn-small" data-pm-edit="${p.file}">Edit</button>
+    </div>`).join('') || '<p class="modal-sub">No matching profiles.</p>';
+}
+
+async function openProxyManager() {
+  pmModal.hidden = false;
+  if (!allProfiles.length) await loadProfiles();
+  renderProxyManager();
+}
+
+document.getElementById('nav-proxy-manager').addEventListener('click', async (e) => { e.preventDefault(); await openProxyManager(); });
+document.getElementById('pm-close').addEventListener('click', () => { pmModal.hidden = true; });
+pmModal.addEventListener('click', (e) => { if (e.target === pmModal) pmModal.hidden = true; });
+pmSearch.addEventListener('input', renderProxyManager);
+pmOnlyMissing.addEventListener('change', renderProxyManager);
+document.getElementById('pm-bulk').addEventListener('click', () => {
+  const rb = document.getElementById('bulk-result'); if (rb) rb.hidden = true;
+  bulkModal.hidden = false; bulkProxiesInput.focus();
+});
+pmList.addEventListener('click', (e) => {
+  const edit = e.target.closest('[data-pm-edit]');
+  if (edit) openProxyModal(edit.getAttribute('data-pm-edit'));
 });

@@ -558,6 +558,7 @@ class Api:
                     "os": _os_label(data.get("user_agent", "")),
                     "gpu": data.get("webgl_renderer", "").split(",")[0].replace("ANGLE (", ""),
                     "proxy_configured": "your-proxy-host" not in data.get("proxy", {}).get("server", ""),
+                    "proxy_server": "" if "your-proxy-host" in data.get("proxy", {}).get("server", "") else data.get("proxy", {}).get("server", ""),
                     "locale": data.get("locale", ""),
                     "timezone": data.get("timezone_id", ""),
                     "canvas_seed": data.get("canvas_seed", 0),

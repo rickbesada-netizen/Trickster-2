@@ -75,6 +75,7 @@
       </div>
       <div class="nav-section">
         <div class="nav-label">Proxy Resources</div>
+        <a class="nav-item" id="nav-proxy-manager" href="#">Proxy Manager</a>
         <a class="nav-item" id="nav-bulk-proxy" href="#">Bulk Assign</a>
       </div>
       <div class="nav-section">
@@ -941,6 +942,21 @@
         <button class="btn btn-ghost" id="confirm-no">Cancel</button>
         <button class="btn btn-primary" id="confirm-yes">OK</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Proxy Manager: see every profile's current proxy, edit any one, or bulk assign -->
+  <div class="modal-overlay" id="proxy-manager-modal" hidden>
+    <div class="modal modal-wide">
+      <h2>Proxy Manager</h2>
+      <p class="modal-sub" id="pm-summary"></p>
+      <div class="modal-actions" style="justify-content:flex-start;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+        <button class="btn btn-primary btn-small" id="pm-bulk">Bulk assign…</button>
+        <input type="text" id="pm-search" class="search-input" placeholder="Search NO., name or proxy…" style="flex:1;min-width:160px" />
+        <label class="pm-filter"><input type="checkbox" id="pm-only-missing" /> Only profiles with no proxy</label>
+      </div>
+      <div id="pm-list" class="pm-list"></div>
+      <div class="modal-actions"><button class="btn btn-ghost" id="pm-close">Close</button></div>
     </div>
   </div>
 

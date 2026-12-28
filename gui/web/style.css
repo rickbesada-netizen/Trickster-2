@@ -992,3 +992,13 @@ body {
 }
 
 .cell-detail .never, .never { color: var(--muted, #888); font-style: italic; }
+
+/* Proxy Manager list */
+.pm-list { max-height: 52vh; overflow: auto; border: 1px solid var(--border, #333); border-radius: 8px; }
+.pm-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-bottom: 1px solid var(--border, #2a2a2a); font-size: 13px; }
+.pm-row:last-child { border-bottom: none; }
+.pm-no { min-width: 42px; text-align: center; font-weight: 600; background: var(--panel-raised, #222); border-radius: 6px; padding: 2px 6px; }
+.pm-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pm-proxy { flex: 1; min-width: 0; font-family: var(--mono, monospace); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted, #aaa); }
+.pm-proxy.pm-none { color: #e0a800; font-style: italic; }
+.pm-filter { font-size: 12px; color: var(--muted, #aaa); display: flex; align-items: center; gap: 6px; white-space: nowrap; }
