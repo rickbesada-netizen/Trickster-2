@@ -234,7 +234,7 @@ class Api:
             "os": _os_label(data.get("user_agent", "")),
             "locale": data.get("locale", ""),
             "timezone": data.get("timezone_id", ""),
-            "proxy_configured": "your-proxy-host" not in data.get("proxy", {}).get("server", ""),
+            "proxy_configured": bool(data.get("proxy", {}).get("server", "").strip()) and "your-proxy-host" not in data.get("proxy", {}).get("server", ""),
             "client": (data.get("client") or "").strip() or None,
             "account": (data.get("account") or "").strip() or None,
         }
@@ -557,7 +557,7 @@ class Api:
                     "file": path.name,
                     "os": _os_label(data.get("user_agent", "")),
                     "gpu": data.get("webgl_renderer", "").split(",")[0].replace("ANGLE (", ""),
-                    "proxy_configured": "your-proxy-host" not in data.get("proxy", {}).get("server", ""),
+                    "proxy_configured": bool(data.get("proxy", {}).get("server", "").strip()) and "your-proxy-host" not in data.get("proxy", {}).get("server", ""),
                     "proxy_server": "" if "your-proxy-host" in data.get("proxy", {}).get("server", "") else data.get("proxy", {}).get("server", ""),
                     "locale": data.get("locale", ""),
                     "timezone": data.get("timezone_id", ""),
@@ -1705,6 +1705,31 @@ class Api:
             "password": proxy.get("password", ""),
             "start_url": data.get("start_url", ""),
         }
+
+    def clear_profiles_proxies(self, filenames):
+        """Remove the proxy from each named profile (they run on the real IP).
+        Pass the list of profiles to clear; returns how many were cleared."""
+        if not filenames:
+            return {"ok": False, "message": "No profiles to clear."}
+        cleared = 0
+        for filename in filenames:
+            path = PROFILES_DIR / filename
+            if not path.exists():
+                continue
+            try:
+                data = json.loads(path.read_text())
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not (data.get("proxy", {}).get("server", "").strip()):
+                continue  # already no proxy
+            data["proxy"] = {"server": "", "username": "", "password": ""}
+            try:
+                path.write_text(json.dumps(data, indent=2))
+                cleared += 1
+            except OSError:
+                continue
+        msg = self._auto_push(f"Removed proxy from {cleared} profile(s)")
+        return {"ok": True, "cleared": cleared, "message": msg}
 
     def check_proxy(self, filename):
         """Health-test a profile's proxy without opening a browser: make a quick

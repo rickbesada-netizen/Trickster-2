@@ -1009,3 +1009,7 @@ body {
 .pm-health.pm-slow { color: #e0a800; }
 .pm-health.pm-down { color: #ff8aa0; }
 .pm-health.pm-testing { color: #6fb0ff; font-style: italic; }
+
+/* Proxy Manager: destructive action button */
+.pm-danger { color: #ff8aa0; border-color: #5a2a36; }
+.pm-danger:hover { background: #4a2330; }

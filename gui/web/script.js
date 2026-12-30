@@ -2874,6 +2874,18 @@ async function testOneProxy(file) {
   } catch (err) { setHealth(file, 'error', 'pm-down'); }
 }
 
+document.getElementById('pm-clear-all').addEventListener('click', async () => {
+  const files = [...pmList.querySelectorAll('[data-pm-file]')].map(el => el.getAttribute('data-pm-file'));
+  const withProxy = allProfiles.filter(p => p.proxy_configured && files.includes(p.file)).map(p => p.file);
+  if (!withProxy.length) { await appNotice('None of the shown profiles have a proxy to remove.'); return; }
+  const scope = (withProxy.length === allProfiles.filter(p => p.proxy_configured).length) ? 'ALL' : 'the shown';
+  if (!(await appConfirm(`Remove the proxy from ${withProxy.length} (${scope}) profile(s)? They'll run on your real IP until you assign a proxy again. Your profiles aren't deleted — only their proxies.`, 'Remove proxies'))) return;
+  const res = await window.pywebview.api.clear_profiles_proxies(withProxy);
+  await loadProfiles();
+  renderProxyManager();
+  await appNotice(res.ok ? `Removed proxy from ${res.cleared} profile(s).` : (res.message || 'Could not remove proxies.'));
+});
+
 document.getElementById('pm-test-all').addEventListener('click', async (e) => {
   const btn = e.target;
   const files = [...pmList.querySelectorAll('[data-pm-file]')].map(el => el.getAttribute('data-pm-file'));
